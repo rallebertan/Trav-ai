@@ -102,7 +102,7 @@ def main():
         history.sort(key=lambda x: (x["race_date"], x["race_id"]))
 
     fields = [
-        "race_date", "race_id", "horse_id", "horse_name", "start_number",
+        "race_date", "race_id", "horse_id", "horse_name", "start_number", "horse_max_history_date",
         "driver", "trainer", "post_position", "distance", "start_method", "track",
         "prior_starts", "prior_wins", "prior_top3", "prior_win_rate",
         "prior_top3_rate", "days_since_last_start", "last5_prior_places",
@@ -130,6 +130,7 @@ def main():
                 and old["result_status"] not in (None, "okänd", "struken")
             ]
             places = [old["finish_position"] for old in history if old["finish_position"] and old["finish_position"] > 0]
+            max_history_date = max((old["race_date"] for old in history), default=None)
             last5 = history[-5:]
             last10 = history[-10:]
             last5_places = [
@@ -158,6 +159,7 @@ def main():
                 "horse_id": current["horse_id"],
                 "horse_name": current["horse_name"],
                 "start_number": current["start_number"],
+                "horse_max_history_date": max_history_date.isoformat() if max_history_date else "",
                 "driver": current["driver"],
                 "trainer": current["trainer"],
                 "post_position": current["post_position"],
