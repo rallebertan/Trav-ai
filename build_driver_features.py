@@ -139,7 +139,7 @@ def main():
             history.sort(key=lambda x: (x["date"], x["race_id"]))
 
     base_fields = [
-        "race_date", "race_id", "driver_id", "driver_name", "horse_id",
+        "race_date", "race_id", "driver_id", "driver_name", "horse_id", "driver_max_history_date",
         "horse_name", "start_number", "track", "distance", "start_method",
         "current_finish_position", "current_result_status",
     ]
@@ -161,6 +161,8 @@ def main():
                 x for x in by_driver[current["driver_id"]]
                 if x["date"] < current["date"] and x["status"] not in ("", "okänd")
             ]
+            valid_driver_history = [x for x in driver_history if x["status"] not in ("", "okänd", "struken")]
+            max_history_date = max((x["date"] for x in valid_driver_history), default=None)
             track_history = [x for x in driver_history
                              if current["track"] and x["track"] == current["track"]]
             method_history = [x for x in driver_history
@@ -179,6 +181,7 @@ def main():
                 "horse_id": current["horse_id"],
                 "horse_name": current["horse_name"],
                 "start_number": current["start_number"],
+                "driver_max_history_date": max_history_date.isoformat() if max_history_date else "",
                 "track": current["track"],
                 "distance": current["distance"] if current["distance"] is not None else "",
                 "start_method": current["start_method"],
