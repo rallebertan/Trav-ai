@@ -1,0 +1,6 @@
+# Local data and model outputs must never be committed to the public repository.
+data/
+models/
+.venv/
+__pycache__/
+*.py[cod]
