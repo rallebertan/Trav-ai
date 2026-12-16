@@ -123,6 +123,26 @@ def main():
     predictions = (probabilities >= 0.5).astype(int)
     y_test = test["target_top3"].to_numpy()
     prevalence = float(y_test.mean())
+    # Compare against a model that gives every runner the training-set base rate.
+    naive_probability = float(train["target_top3"].mean())
+    naive_brier = float(brier_score_loss(y_test, np.full(len(y_test), naive_probability)))
+    naive_log_loss = float(log_loss(y_test, np.full(len(y_test), naive_probability)))
+
+    # Reliability table: do predicted probabilities match observed frequencies?
+    calibration = pd.DataFrame({
+        "predicted_probability": probabilities,
+        "actual_top3": y_test,
+    })
+    calibration["probability_bin"] = pd.cut(
+        calibration["predicted_probability"],
+        bins=np.linspace(0, 1, 11), include_lowest=True,
+    )
+    calibration_table = calibration.groupby("probability_bin", observed=False).agg(
+        runners=("actual_top3", "size"),
+        mean_predicted=("predicted_probability", "mean"),
+        actual_top3_rate=("actual_top3", "mean"),
+    ).reset_index()
+    calibration_table["probability_bin"] = calibration_table["probability_bin"].astype(str)
 
     # Rank runners within each race and select the three highest scores.
     ranked = test[["race_id", "start_number", "horse_name", "target_top3"]].copy()
@@ -164,6 +184,11 @@ def main():
         "average_precision": float(average_precision_score(y_test, probabilities)),
         "brier_score": float(brier_score_loss(y_test, probabilities)),
         "log_loss": float(log_loss(y_test, probabilities)),
+        "naive_train_prevalence_probability": naive_probability,
+        "naive_brier_score": naive_brier,
+        "naive_log_loss": naive_log_loss,
+        "brier_improvement_vs_naive": float(naive_brier - brier_score_loss(y_test, probabilities)),
+        "log_loss_improvement_vs_naive": float(naive_log_loss - log_loss(y_test, probabilities)),
         "accuracy_at_0_5": float((predictions == y_test).mean()),
         "test_races": int(len(race_eval)),
         "race_top3_precision": float(total_hits / total_selected) if total_selected else None,
@@ -185,6 +210,7 @@ def main():
     )
     ranked.to_csv(MODEL_DIR / "baseline_test_predictions.csv", index=False)
     race_eval.to_csv(MODEL_DIR / "baseline_race_evaluation.csv", index=False)
+    calibration_table.to_csv(MODEL_DIR / "baseline_calibration.csv", index=False)
     print("=== TRAV-AI: FÖRSTA TOPP-3 BASELINE ===")
     print("Modell: logistisk regression")
     print(f"Träningsperiod: {metrics['train_start']} till {metrics['train_end']}")
@@ -197,6 +223,10 @@ def main():
     print(f"Average precision: {metrics['average_precision']:.4f}")
     print(f"Brier score: {metrics['brier_score']:.4f}")
     print(f"Log loss: {metrics['log_loss']:.4f}")
+    print(f"Naiv Brier (träningsandel): {naive_brier:.4f}")
+    print(f"Naiv log loss (träningsandel): {naive_log_loss:.4f}")
+    print(f"Brier-förbättring mot naiv: {metrics['brier_improvement_vs_naive']:.4f}")
+    print(f"Log-loss-förbättring mot naiv: {metrics['log_loss_improvement_vs_naive']:.4f}")
     print(f"Accuracy vid 0,5: {metrics['accuracy_at_0_5']:.4f}")
     print(f"Testlopp: {metrics['test_races']}")
     print(f"Precision topp-3 per lopp: {metrics['race_top3_precision']:.4f}")
@@ -207,6 +237,7 @@ def main():
         print(f"Vinnaren bland modellens tre: {winner_top3:.4f}")
     print(f"Testprognoser sparade: {MODEL_DIR / 'baseline_test_predictions.csv'}")
     print(f"Lopputvärdering sparad: {MODEL_DIR / 'baseline_race_evaluation.csv'}")
+    print(f"Kalibrering sparad: {MODEL_DIR / 'baseline_calibration.csv'}")
     print(f"Mätvärden sparade: {MODEL_DIR / 'baseline_metrics.json'}")
     print("\nViktigt: detta är en första referensmodell, inte en färdig spelmodell.")
     print("Odds används inte. Målfält och ID-fält är spärrade från modellindata.")
