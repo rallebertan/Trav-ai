@@ -106,7 +106,12 @@ def main():
         "driver", "trainer", "post_position", "distance", "start_method", "track",
         "prior_starts", "prior_wins", "prior_top3", "prior_win_rate",
         "prior_top3_rate", "days_since_last_start", "last5_prior_places",
-        "last5_prior_wins", "current_finish_position", "current_result_status",
+        "last5_prior_wins", "last10_prior_wins", "last10_prior_top3",
+        "prior_90d_starts", "prior_90d_wins", "prior_90d_top3",
+        "prior_90d_win_rate", "prior_90d_top3_rate",
+        "prior_365d_starts", "prior_365d_wins", "prior_365d_top3",
+        "prior_365d_win_rate", "prior_365d_top3_rate",
+        "current_finish_position", "current_result_status",
     ]
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     feature_count = 0
@@ -126,6 +131,7 @@ def main():
             ]
             places = [old["finish_position"] for old in history if old["finish_position"] and old["finish_position"] > 0]
             last5 = history[-5:]
+            last10 = history[-10:]
             last5_places = [
                 str(old["finish_position"]) if old["finish_position"] is not None else old["result_status"]
                 for old in last5
@@ -133,7 +139,20 @@ def main():
             wins = sum(1 for old in history if old["finish_position"] == 1)
             top3 = sum(1 for old in history if old["finish_position"] in (1, 2, 3))
             days_since = (current["race_date"] - history[-1]["race_date"]).days if history else ""
-            writer.writerow({
+            windows = {}
+            for days in (90, 365):
+                window = [old for old in history
+                          if 0 < (current["race_date"] - old["race_date"]).days <= days]
+                window_wins = sum(old["finish_position"] == 1 for old in window)
+                window_top3 = sum(old["finish_position"] in (1, 2, 3) for old in window)
+                windows.update({
+                    f"prior_{days}d_starts": len(window),
+                    f"prior_{days}d_wins": window_wins,
+                    f"prior_{days}d_top3": window_top3,
+                    f"prior_{days}d_win_rate": round(window_wins / len(window), 4) if window else "",
+                    f"prior_{days}d_top3_rate": round(window_top3 / len(window), 4) if window else "",
+                })
+            output = {
                 "race_date": current["race_date"].isoformat(),
                 "race_id": current["race_id"],
                 "horse_id": current["horse_id"],
@@ -153,9 +172,13 @@ def main():
                 "days_since_last_start": days_since,
                 "last5_prior_places": "|".join(last5_places),
                 "last5_prior_wins": sum(1 for old in last5 if old["finish_position"] == 1),
+                "last10_prior_wins": sum(1 for old in last10 if old["finish_position"] == 1),
+                "last10_prior_top3": sum(1 for old in last10 if old["finish_position"] in (1, 2, 3)),
                 "current_finish_position": current["finish_position"] if current["finish_position"] is not None else "",
                 "current_result_status": current["result_status"] or "",
-            })
+            }
+            output.update(windows)
+            writer.writerow(output)
             feature_count += 1
 
     print("=== TRAV-AI: HISTORISKA HÄSTFEATURES ===")
@@ -167,6 +190,8 @@ def main():
     print(f"Skapad fil: {OUT_PATH}")
     print("\nMetod:")
     print("- Endast starter från strikt tidigare tävlingsdatum används.")
+    print("- Rullande 90/365 dagar samt senaste 5/10 starter beräknas separat.")
+    print("- Livstidshistorik behålls som långsiktig bakgrund.")
     print("- Samma dags lopp exkluderas för att undvika oklar startordning.")
     print("- Okänd resultatstatus utesluts ur historiken.")
     print("- Nuvarande lopps resultat sparas endast som målvärde, aldrig som feature.")
