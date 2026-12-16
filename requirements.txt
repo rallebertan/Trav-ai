@@ -1,3 +1,4 @@
 streamlit>=1.35,<2
 requests>=2.31,<3
 pandas>=2.0,<3
+scikit-learn>=1.4,<2
