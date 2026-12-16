@@ -158,14 +158,27 @@ def save_race(conn, race_id, game_id, payload, race_number=None):
         galloped = result.get("galloped", False)
         disqualified = result.get("disqualified", False)
 
+        # Classify the result while preserving ATG's original finish values.
+        try:
+            finish_number = float(finish) if finish is not None else None
+        except (TypeError, ValueError):
+            finish_number = None
+
+        try:
+            finish_order_number = int(finish_order) if finish_order is not None else None
+        except (TypeError, ValueError):
+            finish_order_number = None
+
         if scratched is True:
             result_status = "struken"
         elif disqualified is True:
             result_status = "diskvalificerad"
         elif galloped is True:
             result_status = "galopp"
-        elif finish is not None and finish != 0:
-            result_status = "normal"
+        elif finish_number is not None and finish_number > 0:
+            result_status = "placerad"
+        elif finish_number == 0 and finish_order_number is not None and 7 <= finish_order_number <= 14:
+            result_status = "opplacerad"
         else:
             result_status = "okänd"
 
