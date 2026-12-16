@@ -124,6 +124,30 @@ def main():
     y_test = test["target_top3"].to_numpy()
     prevalence = float(y_test.mean())
 
+    # Rank runners within each race and select the three highest scores.
+    ranked = test[["race_id", "start_number", "horse_name", "target_top3"]].copy()
+    ranked["predicted_probability"] = probabilities
+    ranked["actual_place"] = test["current_finish_position"].to_numpy()
+    ranked["predicted_rank"] = ranked.groupby("race_id")["predicted_probability"].rank(method="first", ascending=False)
+    race_rows = []
+    for race_id, group in ranked.groupby("race_id"):
+        selected = group.nsmallest(min(3, len(group)), "predicted_rank")
+        winner_rows = group[group["actual_place"] == 1]
+        race_rows.append({
+            "race_id": str(race_id),
+            "starters_evaluated": int(len(group)),
+            "top3_hits": int(selected["target_top3"].sum()),
+            "actual_top3": int(group["target_top3"].sum()),
+            "winner_rank": float(winner_rows["predicted_rank"].min()) if not winner_rows.empty else np.nan,
+        })
+    race_eval = pd.DataFrame(race_rows)
+    total_selected = sum(min(3, n) for n in ranked.groupby("race_id").size())
+    total_hits = int(race_eval["top3_hits"].sum())
+    total_actual_top3 = int(race_eval["actual_top3"].sum())
+    races_with_winner = int(race_eval["winner_rank"].notna().sum())
+    winner_top1 = float((race_eval["winner_rank"] == 1).sum() / races_with_winner) if races_with_winner else None
+    winner_top3 = float((race_eval["winner_rank"] <= 3).sum() / races_with_winner) if races_with_winner else None
+
     metrics = {
         "model": "LogisticRegression baseline",
         "target": "top3",
@@ -141,6 +165,12 @@ def main():
         "brier_score": float(brier_score_loss(y_test, probabilities)),
         "log_loss": float(log_loss(y_test, probabilities)),
         "accuracy_at_0_5": float((predictions == y_test).mean()),
+        "test_races": int(len(race_eval)),
+        "race_top3_precision": float(total_hits / total_selected) if total_selected else None,
+        "race_top3_recall": float(total_hits / total_actual_top3) if total_actual_top3 else None,
+        "random_top3_precision_reference": prevalence,
+        "winner_top1_rate": winner_top1,
+        "winner_in_predicted_top3_rate": winner_top3,
         "feature_count": len(feature_columns),
         "numeric_feature_count": len(numeric_features),
         "categorical_feature_count": len(categorical_features),
@@ -153,6 +183,8 @@ def main():
     (MODEL_DIR / "baseline_metrics.json").write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    ranked.to_csv(MODEL_DIR / "baseline_test_predictions.csv", index=False)
+    race_eval.to_csv(MODEL_DIR / "baseline_race_evaluation.csv", index=False)
     print("=== TRAV-AI: FÖRSTA TOPP-3 BASELINE ===")
     print("Modell: logistisk regression")
     print(f"Träningsperiod: {metrics['train_start']} till {metrics['train_end']}")
@@ -166,6 +198,15 @@ def main():
     print(f"Brier score: {metrics['brier_score']:.4f}")
     print(f"Log loss: {metrics['log_loss']:.4f}")
     print(f"Accuracy vid 0,5: {metrics['accuracy_at_0_5']:.4f}")
+    print(f"Testlopp: {metrics['test_races']}")
+    print(f"Precision topp-3 per lopp: {metrics['race_top3_precision']:.4f}")
+    print(f"Recall topp-3 per lopp: {metrics['race_top3_recall']:.4f}")
+    print(f"Slumpreferens topp-3: {metrics['random_top3_precision_reference']:.4f}")
+    if winner_top1 is not None:
+        print(f"Vinnaren rankad etta: {winner_top1:.4f}")
+        print(f"Vinnaren bland modellens tre: {winner_top3:.4f}")
+    print(f"Testprognoser sparade: {MODEL_DIR / 'baseline_test_predictions.csv'}")
+    print(f"Lopputvärdering sparad: {MODEL_DIR / 'baseline_race_evaluation.csv'}")
     print(f"Mätvärden sparade: {MODEL_DIR / 'baseline_metrics.json'}")
     print("\nViktigt: detta är en första referensmodell, inte en färdig spelmodell.")
     print("Odds används inte. Målfält och ID-fält är spärrade från modellindata.")
