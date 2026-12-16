@@ -11,7 +11,7 @@ Each run creates a new timestamped file; existing prediction files are never
 overwritten. Research only; does not place bets.
 
 Run:
-  python lock_live_predictions.py --date 2026-12-16
+  python lock_live_predictions.py --date 2026-12-17 --track Bergsåker
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def parse_time(value):
         return None
 
 
-def fetch_upcoming_races(target_date, db_path):
+def fetch_upcoming_races(target_date, db_path, track_filter=None):
     client = AtgClient(min_interval=1.2)
     calendar = client.get_json(f"calendar/day/{target_date}")
     if not isinstance(calendar, dict):
@@ -79,6 +79,8 @@ def fetch_upcoming_races(target_date, db_path):
         race_date = str(payload.get("date") or "")[:10]
         track_obj = payload.get("track") if isinstance(payload.get("track"), dict) else {}
         track = track_obj.get("name") or track_obj.get("shortName") or meta.get("track_name") or ""
+        if track_filter and track.strip().casefold() != track_filter.strip().casefold():
+            continue
         if race_date != target_date:
             skipped.append((meta["id"], "datumet i loppkortet avviker"))
             continue
@@ -145,6 +147,7 @@ def prepare_frame(path):
 def main():
     parser = argparse.ArgumentParser(description="Lås förhandsprognoser för kommande travlopp.")
     parser.add_argument("--date", required=True, help="Tävlingsdatum YYYY-MM-DD")
+    parser.add_argument("--track", default=None, help="Begränsa prognosen till en bana, t.ex. Bergsåker")
     parser.add_argument("--db", default=str(DB_PATH))
     parser.add_argument("--features", default=str(COMBINED_PATH))
     args = parser.parse_args()
@@ -156,7 +159,9 @@ def main():
 
     db_path = Path(args.db)
     print(f"=== TRAV-AI: LÅSER FÖRHANDSPROGNOSER {target_date} ===")
-    races, saved, skipped = fetch_upcoming_races(target_date, db_path)
+    races, saved, skipped = fetch_upcoming_races(target_date, db_path, args.track)
+    if args.track:
+        print(f"Bana: {args.track}")
     if not races:
         print("Inga kommande svenska travlopp hittades med giltig framtida starttid.")
         print("Inga prognoser skapades.")
