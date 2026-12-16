@@ -143,13 +143,18 @@ def main():
             count = feature_counts[(group, label)]
             print(f"  {label:30} {count:5}/{total_starts:<5} {pct(count, total_starts)}")
 
-    # Process one race payload at a time as well.
+    # Process one race payload at a time. Meetings only contains V-game
+    # meetings, so use race payload dates for the actual imported date range.
+    race_dates = set()
     for row in conn.execute("SELECT payload_json FROM races"):
         obj = load_json(row["payload_json"])
         for label, paths in race_fields.items():
             if any(present(get_path(obj, path)) for path in paths):
                 race_field_counts[label] += 1
         race_keys.update(flatten(obj))
+        race_date = obj.get("date")
+        if isinstance(race_date, str) and race_date.strip():
+            race_dates.add(race_date[:10])
 
     print("\n--- Täckning per lopp ---")
     for label in race_fields:
@@ -167,12 +172,14 @@ def main():
     meeting_rows = conn.execute(
         "SELECT race_date, game_type FROM meetings ORDER BY race_date"
     ).fetchall()
-    dates = sorted({r["race_date"] for r in meeting_rows if r["race_date"]})
+    dates = sorted(race_dates)
+    meeting_dates = sorted({r["race_date"] for r in meeting_rows if r["race_date"]})
     print("\n--- Historisk spridning ---")
-    print(f"Unika tävlingsdatum: {len(dates)}")
+    print(f"Unika tävlingsdatum i loppen: {len(dates)}")
     if dates:
-        print(f"Första datum: {dates[0]}")
-        print(f"Sista datum:  {dates[-1]}")
+        print(f"Första tävlingsdatum: {dates[0]}")
+        print(f"Sista tävlingsdatum:  {dates[-1]}")
+    print(f"Datum i V-omgångstabellen: {len(meeting_dates)}")
     game_types = Counter(r["game_type"] or "okänd" for r in meeting_rows)
     print("Omgångstyper: " + (", ".join(f"{k}: {v}" for k, v in game_types.items()) or "inga"))
 
