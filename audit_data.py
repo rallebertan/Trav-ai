@@ -52,6 +52,9 @@ def main():
     no_starts = 0
     count_mismatches = []
     raw_starts_without_result = 0
+    # Build counts in memory once. Querying SQLite once per race caused a
+    # full horses-table scan thousands of times on large historical databases.
+    stored_counts = Counter(row["race_id"] for row in horses)
     for race in races:
         try:
             payload = json.loads(race["payload_json"])
@@ -59,9 +62,7 @@ def main():
             issues.append(f"Ogiltig JSON i lopp {race['race_id']}")
             continue
         starts = extract_horses(payload)
-        stored_count = conn.execute(
-            "SELECT COUNT(*) FROM horses WHERE race_id=?", (race["race_id"],)
-        ).fetchone()[0]
+        stored_count = stored_counts.get(race["race_id"], 0)
         if not starts:
             no_starts += 1
         if len(starts) != stored_count:
