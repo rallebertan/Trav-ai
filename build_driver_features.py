@@ -42,27 +42,35 @@ def date_or_none(value):
 
 
 def summarize(history, prefix, current_date):
-    # A scratched horse did not produce a driving performance. Gallops and
-    # disqualifications remain starts, but do not count as wins/top-three.
-    valid = [x for x in history if x["status"] not in ("", "okänd", "struken")]
+    # Scratched starts are not driving performances; gallops and DQs remain starts.
+    valid = [x for x in history if x['status'] not in ('', 'okänd', 'struken')]
     last5, last10 = valid[-5:], valid[-10:]
-    wins = sum(x["place"] == 1 for x in valid)
-    top3 = sum(x["place"] in (1, 2, 3) for x in valid)
-    return {
-        f"{prefix}_starts": len(valid),
-        f"{prefix}_wins": wins,
-        f"{prefix}_top3": top3,
-        f"{prefix}_win_rate": round(wins / len(valid), 4) if valid else "",
-        f"{prefix}_top3_rate": round(top3 / len(valid), 4) if valid else "",
-        f"{prefix}_last5_wins": sum(x["place"] == 1 for x in last5),
-        f"{prefix}_last5_top3": sum(x["place"] in (1, 2, 3) for x in last5),
-        f"{prefix}_last10_wins": sum(x["place"] == 1 for x in last10),
-        f"{prefix}_last10_top3": sum(x["place"] in (1, 2, 3) for x in last10),
-        f"{prefix}_days_since_last_start": (
-            (current_date - valid[-1]["date"]).days if valid else ""
-        ),
+    wins = sum(x['place'] == 1 for x in valid)
+    top3 = sum(x['place'] in (1, 2, 3) for x in valid)
+    result = {
+        f'{prefix}_starts': len(valid),
+        f'{prefix}_wins': wins,
+        f'{prefix}_top3': top3,
+        f'{prefix}_win_rate': round(wins / len(valid), 4) if valid else '',
+        f'{prefix}_top3_rate': round(top3 / len(valid), 4) if valid else '',
+        f'{prefix}_last5_wins': sum(x['place'] == 1 for x in last5),
+        f'{prefix}_last5_top3': sum(x['place'] in (1, 2, 3) for x in last5),
+        f'{prefix}_last10_wins': sum(x['place'] == 1 for x in last10),
+        f'{prefix}_last10_top3': sum(x['place'] in (1, 2, 3) for x in last10),
+        f'{prefix}_days_since_last_start': (current_date - valid[-1]['date']).days if valid else '',
     }
-
+    for days in (90, 365):
+        window = [x for x in valid if 0 < (current_date - x['date']).days <= days]
+        window_wins = sum(x['place'] == 1 for x in window)
+        window_top3 = sum(x['place'] in (1, 2, 3) for x in window)
+        result.update({
+            f'{prefix}_{days}d_starts': len(window),
+            f'{prefix}_{days}d_wins': window_wins,
+            f'{prefix}_{days}d_top3': window_top3,
+            f'{prefix}_{days}d_win_rate': round(window_wins / len(window), 4) if window else '',
+            f'{prefix}_{days}d_top3_rate': round(window_top3 / len(window), 4) if window else '',
+        })
+    return result
 
 def main():
     if not DB_PATH.exists():
@@ -198,6 +206,8 @@ def main():
     print("- Endast starter från strikt tidigare tävlingsdatum används.")
     print("- Strukna och okända resultat räknas inte som genomförda starter.")
     print("- Statistik beräknas totalt, per bana, per startmetod och för kusk/häst-par.")
+    print("- Rullande 90/365 dagar samt senaste 5/10 starter beräknas separat.")
+    print("- Livstidshistorik behålls som långsiktig bakgrund.")
     print("- Aktuellt lopps resultat sparas endast som målvärde, aldrig som feature.")
     print("- Ingen modell tränas och databasen ändras inte.")
 
