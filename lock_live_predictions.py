@@ -198,12 +198,10 @@ def main():
         (df["race_date"] == pd.Timestamp(target_date))
         & df["race_id"].astype(str).isin(target_ids)
     ].copy()
-    live = live[standard.loc[live.index]].copy()
+    # Score every fetched future race card, including races outside the standard
+    # evaluation population. The standard filter applies to training only.
     if live.empty:
-        raise SystemExit(
-            "Inga kommande lopp återstod efter modellens standardfilter "
-            "(1500–3500 m, auto/volte)."
-        )
+        raise SystemExit("Inga starter hittades i de hämtade kommande loppkorten.")
 
     numeric = []
     for prefix_tuple in PREFIXES.values():
@@ -248,11 +246,14 @@ def main():
     live["track"] = live["race_id"].astype(str).map(
         lambda rid: schedule[rid]["track"]
     )
+    live["race_number"] = live["race_id"].astype(str).map(
+        lambda rid: schedule[rid]["race_number"]
+    )
     live["locked_at_utc"] = datetime.now(timezone.utc).isoformat()
     live["model_version"] = "trainer_driver_context_plus_10_relative_ranks"
     output_cols = [
         "locked_at_utc", "scheduled_start_utc", "race_date", "race_id",
-        "track", "start_number", "horse_name", "driver_name", "trainer_name",
+        "track", "race_number", "start_number", "horse_name", "driver_name", "trainer_name",
         "model_probability_top3", "model_rank", "model_version",
     ]
     for col in output_cols:
@@ -284,6 +285,9 @@ def main():
     print(f"Träningsperiod: {metadata['training_start']} till {metadata['training_end']}")
     print(f"Träningslopp: {metadata['training_races']} | Träningsstarter: {metadata['training_rows']}")
     print(f"Låsta lopp: {metadata['prediction_races']} | Låsta häststarter: {metadata['prediction_starts']}")
+    print("Lopp som fick prognos:")
+    for _, row in output.drop_duplicates("race_id").sort_values("scheduled_start_utc").iterrows():
+        print(f"  {row['track']} lopp {row['race_number']} – {row['scheduled_start_utc']}")
     print(f"Prognoser: {csv_path}")
     print(f"Metadata: {json_path}")
     print("Spara filerna. De skrivs inte över av senare körningar.")
