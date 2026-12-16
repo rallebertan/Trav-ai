@@ -127,7 +127,7 @@ def main():
             history = [
                 old for old in by_horse[current["horse_id"]]
                 if old["race_date"] < current["race_date"]
-                and old["result_status"] not in (None, "okänd")
+                and old["result_status"] not in (None, "okänd", "struken")
             ]
             places = [old["finish_position"] for old in history if old["finish_position"] and old["finish_position"] > 0]
             last5 = history[-5:]
