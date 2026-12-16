@@ -1,8 +1,8 @@
-"""Build leakage-safe historical driver features from earlier imported race dates.
+"""Build leakage-safe historical driver and driver/horse features.
 
-Only starts on strictly earlier calendar dates contribute. Same-day races are
-excluded because exact ordering can be ambiguous. Writes a separate CSV and
-does not modify the database or train a model.
+Only starts from strictly earlier calendar dates contribute. Same-day starts
+are excluded because their order may be ambiguous. Writes a separate CSV;
+never modifies the SQLite database and never trains a model.
 
 Run: python build_driver_features.py
 """
@@ -41,12 +41,27 @@ def date_or_none(value):
         return None
 
 
-def person_name(person):
-    if not isinstance(person, dict):
-        return None
-    parts = [person.get("firstName"), person.get("lastName")]
-    name = " ".join(str(part).strip() for part in parts if part)
-    return name or person.get("name") or person.get("shortName")
+def summarize(history, prefix, current_date):
+    # A scratched horse did not produce a driving performance. Gallops and
+    # disqualifications remain starts, but do not count as wins/top-three.
+    valid = [x for x in history if x["status"] not in ("", "okänd", "struken")]
+    last5, last10 = valid[-5:], valid[-10:]
+    wins = sum(x["place"] == 1 for x in valid)
+    top3 = sum(x["place"] in (1, 2, 3) for x in valid)
+    return {
+        f"{prefix}_starts": len(valid),
+        f"{prefix}_wins": wins,
+        f"{prefix}_top3": top3,
+        f"{prefix}_win_rate": round(wins / len(valid), 4) if valid else "",
+        f"{prefix}_top3_rate": round(top3 / len(valid), 4) if valid else "",
+        f"{prefix}_last5_wins": sum(x["place"] == 1 for x in last5),
+        f"{prefix}_last5_top3": sum(x["place"] in (1, 2, 3) for x in last5),
+        f"{prefix}_last10_wins": sum(x["place"] == 1 for x in last10),
+        f"{prefix}_last10_top3": sum(x["place"] in (1, 2, 3) for x in last10),
+        f"{prefix}_days_since_last_start": (
+            (current_date - valid[-1]["date"]).days if valid else ""
+        ),
+    }
 
 
 def main():
@@ -55,21 +70,19 @@ def main():
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-
-    race_info = {}
+    races = {}
     for row in conn.execute("SELECT race_id, payload_json FROM races"):
         payload = load_json(row["payload_json"])
         track = payload.get("track") if isinstance(payload.get("track"), dict) else {}
-        race_info[row["race_id"]] = {
+        races[row["race_id"]] = {
             "date": date_or_none(payload.get("date")),
-            "track": track.get("name"),
-            "distance": payload.get("distance"),
-            "start_method": payload.get("startMethod"),
+            "track": track.get("name") or track.get("shortName") or "",
+            "distance": int_or_none(payload.get("distance")),
+            "start_method": payload.get("startMethod") or "",
         }
 
     starts = []
-    missing_driver_id = 0
-    missing_date = 0
+    missing_driver_id = missing_date = missing_horse_id = 0
     for row in conn.execute("""
         SELECT race_id, horse_name, start_number, finish_position,
                result_status, payload_json
@@ -77,102 +90,122 @@ def main():
     """):
         payload = load_json(row["payload_json"])
         driver = payload.get("driver") if isinstance(payload.get("driver"), dict) else {}
-        driver_id = driver.get("id")
-        race = race_info.get(row["race_id"], {})
+        horse = payload.get("horse") if isinstance(payload.get("horse"), dict) else {}
+        race = races.get(row["race_id"], {})
         race_date = race.get("date")
+        driver_id = driver.get("id")
+        horse_id = horse.get("id")
         if driver_id is None:
             missing_driver_id += 1
         if race_date is None:
             missing_date += 1
+        if horse_id is None:
+            missing_horse_id += 1
         if driver_id is None or race_date is None:
             continue
+        name = " ".join(str(v).strip() for v in
+                        (driver.get("firstName"), driver.get("lastName")) if v)
         starts.append({
             "driver_id": str(driver_id),
-            "driver_name": person_name(driver) or "",
+            "driver_name": name or driver.get("name") or driver.get("shortName") or "",
+            "horse_id": str(horse_id) if horse_id is not None else "",
             "race_id": row["race_id"],
-            "race_date": race_date,
+            "date": race_date,
             "horse_name": row["horse_name"] or "",
             "start_number": row["start_number"] or "",
-            "track": race.get("track") or "",
-            "distance": race.get("distance") or "",
-            "start_method": race.get("start_method") or "",
-            "finish_position": int_or_none(row["finish_position"]),
-            "result_status": row["result_status"] or "okänd",
+            "track": race.get("track", ""),
+            "distance": race.get("distance"),
+            "start_method": race.get("start_method", ""),
+            "place": int_or_none(row["finish_position"]),
+            "status": row["result_status"] or "okänd",
         })
     conn.close()
 
-    by_driver = defaultdict(list)
-    for start in starts:
-        by_driver[start["driver_id"]].append(start)
-    for history in by_driver.values():
-        history.sort(key=lambda item: (item["race_date"], item["race_id"]))
+    by_driver, by_pair = defaultdict(list), defaultdict(list)
+    for item in starts:
+        by_driver[item["driver_id"]].append(item)
+        if item["horse_id"]:
+            by_pair[(item["driver_id"], item["horse_id"])].append(item)
+    for groups in (by_driver, by_pair):
+        for history in groups.values():
+            history.sort(key=lambda x: (x["date"], x["race_id"]))
 
     fields = [
-        "race_date", "race_id", "driver_id", "driver_name", "horse_name",
-        "start_number", "track", "distance", "start_method",
+        "race_date", "race_id", "driver_id", "driver_name", "horse_id",
+        "horse_name", "start_number", "track", "distance", "start_method",
         "driver_prior_starts", "driver_prior_wins", "driver_prior_top3",
         "driver_prior_win_rate", "driver_prior_top3_rate",
-        "driver_days_since_last_drive", "driver_last5_places",
-        "driver_last5_wins", "current_finish_position", "current_result_status",
+        "driver_prior_last5_wins", "driver_prior_last5_top3",
+        "driver_prior_last10_wins", "driver_prior_last10_top3",
+        "driver_prior_days_since_last_start",
+        "track_prior_starts", "track_prior_wins", "track_prior_top3",
+        "track_prior_win_rate", "track_prior_top3_rate",
+        "method_prior_starts", "method_prior_wins", "method_prior_top3",
+        "method_prior_win_rate", "method_prior_top3_rate",
+        "pair_prior_starts", "pair_prior_wins", "pair_prior_top3",
+        "pair_prior_win_rate", "pair_prior_top3_rate",
+        "pair_prior_last5_wins", "pair_prior_last5_top3",
+        "pair_prior_days_since_last_start",
+        "current_finish_position", "current_result_status",
     ]
+
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    feature_rows = 0
+    feature_count = 0
     with OUT_PATH.open("w", newline="", encoding="utf-8-sig") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
         writer.writeheader()
-        for current in sorted(starts, key=lambda item: (
-            item["race_date"], item["race_id"], item["start_number"]
-        )):
-            history = [
-                old for old in by_driver[current["driver_id"]]
-                if old["race_date"] < current["race_date"]
-                and old["result_status"] not in ("okänd", "struken")
+        for current in sorted(starts, key=lambda x: (x["date"], x["race_id"], x["start_number"])):
+            # Exclude same-day starts to prevent uncertain ordering/leakage.
+            driver_history = [
+                x for x in by_driver[current["driver_id"]]
+                if x["date"] < current["date"] and x["status"] not in ("", "okänd")
             ]
-            wins = sum(old["finish_position"] == 1 for old in history)
-            top3 = sum(old["finish_position"] in (1, 2, 3) for old in history)
-            last5 = history[-5:]
-            days_since = (
-                (current["race_date"] - history[-1]["race_date"]).days
-                if history else ""
-            )
-            writer.writerow({
-                "race_date": current["race_date"].isoformat(),
+            track_history = [x for x in driver_history
+                             if current["track"] and x["track"] == current["track"]]
+            method_history = [x for x in driver_history
+                              if current["start_method"] and x["start_method"] == current["start_method"]]
+            pair_history = [
+                x for x in by_pair.get((current["driver_id"], current["horse_id"]), [])
+                if current["horse_id"] and x["date"] < current["date"]
+                and x["status"] not in ("", "okänd")
+            ]
+
+            output = {
+                "race_date": current["date"].isoformat(),
                 "race_id": current["race_id"],
                 "driver_id": current["driver_id"],
                 "driver_name": current["driver_name"],
+                "horse_id": current["horse_id"],
                 "horse_name": current["horse_name"],
                 "start_number": current["start_number"],
                 "track": current["track"],
-                "distance": current["distance"],
+                "distance": current["distance"] if current["distance"] is not None else "",
                 "start_method": current["start_method"],
-                "driver_prior_starts": len(history),
-                "driver_prior_wins": wins,
-                "driver_prior_top3": top3,
-                "driver_prior_win_rate": round(wins / len(history), 4) if history else "",
-                "driver_prior_top3_rate": round(top3 / len(history), 4) if history else "",
-                "driver_days_since_last_drive": days_since,
-                "driver_last5_places": "|".join(
-                    str(item["finish_position"]) if item["finish_position"] is not None
-                    else item["result_status"] for item in last5
-                ),
-                "driver_last5_wins": sum(item["finish_position"] == 1 for item in last5),
-                "current_finish_position": current["finish_position"] if current["finish_position"] is not None else "",
-                "current_result_status": current["result_status"],
-            })
-            feature_rows += 1
+                "current_finish_position": current["place"] if current["place"] is not None else "",
+                "current_result_status": current["status"],
+            }
+            output.update(summarize(driver_history, "driver_prior", current["date"]))
+            output.update(summarize(track_history, "track_prior", current["date"]))
+            output.update(summarize(method_history, "method_prior", current["date"]))
+            output.update(summarize(pair_history, "pair_prior", current["date"]))
+            writer.writerow(output)
+            feature_count += 1
 
     print("=== TRAV-AI: HISTORISKA KUSKFEATURES ===")
-    print(f"Starter med kusk-ID och datum: {len(starts)}")
+    print(f"Starter i databasen: {len(starts) + missing_driver_id}")
     print(f"Starter med saknat kusk-ID: {missing_driver_id}")
     print(f"Starter med saknat tävlingsdatum: {missing_date}")
-    print(f"Rader i kuskfilen: {feature_rows}")
+    print(f"Starter med saknat häst-ID (påverkar endast kusk/häst-par): {missing_horse_id}")
+    print(f"Rader i kuskfilen: {feature_count}")
     print(f"Unika kuskar med identifierbar historik: {len(by_driver)}")
+    print(f"Unika kusk/häst-par: {len(by_pair)}")
     print(f"Skapad fil: {OUT_PATH}")
     print("\nMetod:")
     print("- Kusk identifieras med ATG:s kusk-ID, inte enbart namn.")
     print("- Endast starter från strikt tidigare tävlingsdatum används.")
-    print("- Strukna och okända resultat räknas inte som genomförda kuskstarter.")
-    print("- Nuvarande lopps resultat är endast målvärde, aldrig feature.")
+    print("- Strukna och okända resultat räknas inte som genomförda starter.")
+    print("- Statistik beräknas totalt, per bana, per startmetod och för kusk/häst-par.")
+    print("- Aktuellt lopps resultat sparas endast som målvärde, aldrig som feature.")
     print("- Ingen modell tränas och databasen ändras inte.")
 
 
