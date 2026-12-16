@@ -138,7 +138,7 @@ def race_metrics(frame):
     return pd.DataFrame(rows)
 
 
-def summarize(frame, dimension, category, fold, train_prevalence):
+def summarize(frame, dimension, category, fold):
     races = race_metrics(frame)
     if races.empty:
         return None
@@ -148,10 +148,7 @@ def summarize(frame, dimension, category, fold, train_prevalence):
     precision = races.hits.sum() / selected if selected else None
     random_precision = races.random_top3_hits.sum() / selected if selected else None
     brier = races.brier_sum.sum() / runners
-    naive_brier = float(np.mean([
-        ((g["target_top3"] - train_prevalence) ** 2).sum()
-        for _, g in frame.groupby("race_id", sort=False)
-    ]) / (runners / n_races)) if n_races else None
+    naive_brier = float(((frame["target_top3"] - frame["train_prevalence"]) ** 2).mean())
     return {
         "dimension": dimension,
         "category": str(category),
@@ -211,8 +208,7 @@ def main():
     for fold, fold_frame in [("ALLA FÖNSTER", pred)] + list(pred.groupby("fold", sort=True)):
         for dimension, column in dimensions.items():
             for category, group_frame in fold_frame.groupby(column, dropna=False, sort=True):
-                prevalence = float(group_frame["train_prevalence"].mean())
-                row = summarize(group_frame, dimension, category, fold, prevalence)
+                row = summarize(group_frame, dimension, category, fold)
                 if row:
                     results.append(row)
 
