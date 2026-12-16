@@ -30,7 +30,7 @@ def main():
         "SELECT race_id, payload_json FROM races ORDER BY race_id"
     ).fetchall()
     horses = conn.execute(
-        """SELECT horse_key, race_id, horse_name, start_number, finish_position,
+        """SELECT horse_key, race_id, horse_name, start_number, driver, trainer, finish_position,
                   finish_order, odds, scratched, galloped, disqualified,
                   result_status, payload_json
            FROM horses ORDER BY race_id, start_number"""
@@ -87,8 +87,8 @@ def main():
 
     # Check row-level completeness and plausibility.
     missing_names = sum(not (r["horse_name"] or "").strip() for r in horses)
-    missing_drivers = sum(not (r["payload_json"] and json.loads(r["payload_json"]).get("driver")) for r in horses)
-    missing_trainers = 0
+    missing_drivers = sum(not (r["driver"] or "").strip() for r in horses)
+    missing_trainers = sum(not (r["trainer"] or "").strip() for r in horses)
     duplicate_numbers = []
     active_zero_odds = 0
     invalid_odds = 0
@@ -105,10 +105,6 @@ def main():
             issues.append(f"Ogiltig häst-JSON: {row['horse_key']}")
             continue
         horse_obj = raw.get("horse") if isinstance(raw.get("horse"), dict) else {}
-        trainer = horse_obj.get("trainer") or raw.get("trainer")
-        if not trainer:
-            missing_trainers += 1
-
         key = (row["race_id"], row["start_number"])
         if row["start_number"] and key in seen_numbers:
             duplicate_numbers.append(key)
