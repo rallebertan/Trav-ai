@@ -18,7 +18,7 @@ def save_snapshot(conn,endpoint,object_id,payload):
     conn.execute("INSERT INTO snapshots(fetched_at,endpoint,object_id,payload_json) VALUES(?,?,?,?)",(now,endpoint,object_id,json.dumps(payload,ensure_ascii=False)))
 def save_meeting(conn,game_id,game_type,race_date,payload):
     now=datetime.now(timezone.utc).isoformat()
-    conn.execute("""INSERT INTO meetings VALUES(?,?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET game_type=excluded.game_type,race_date=excluded.race_date,payload_json=excluded.payload_json,updated_at=excluded.updated_at""",(game_id,game_type,race_date,json.dumps(payload,ensure_ascii=False)))
+    conn.execute("""INSERT INTO meetings VALUES(?,?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET game_type=excluded.game_type,race_date=excluded.race_date,payload_json=excluded.payload_json,updated_at=excluded.updated_at""",(game_id,game_type,race_date,json.dumps(payload,ensure_ascii=False),now))
 def first(obj,keys):
     for key in keys:
         value=obj.get(key)
