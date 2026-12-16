@@ -130,24 +130,17 @@ def main():
         for history in groups.values():
             history.sort(key=lambda x: (x["date"], x["race_id"]))
 
-    fields = [
+    base_fields = [
         "race_date", "race_id", "driver_id", "driver_name", "horse_id",
         "horse_name", "start_number", "track", "distance", "start_method",
-        "driver_prior_starts", "driver_prior_wins", "driver_prior_top3",
-        "driver_prior_win_rate", "driver_prior_top3_rate",
-        "driver_prior_last5_wins", "driver_prior_last5_top3",
-        "driver_prior_last10_wins", "driver_prior_last10_top3",
-        "driver_prior_days_since_last_start",
-        "track_prior_starts", "track_prior_wins", "track_prior_top3",
-        "track_prior_win_rate", "track_prior_top3_rate",
-        "method_prior_starts", "method_prior_wins", "method_prior_top3",
-        "method_prior_win_rate", "method_prior_top3_rate",
-        "pair_prior_starts", "pair_prior_wins", "pair_prior_top3",
-        "pair_prior_win_rate", "pair_prior_top3_rate",
-        "pair_prior_last5_wins", "pair_prior_last5_top3",
-        "pair_prior_days_since_last_start",
         "current_finish_position", "current_result_status",
     ]
+    # Keep CSV columns synchronized with every statistic returned by summarize().
+    stat_fields = list(summarize([], "driver_prior", date.today()).keys())
+    stat_fields += list(summarize([], "track_prior", date.today()).keys())
+    stat_fields += list(summarize([], "method_prior", date.today()).keys())
+    stat_fields += list(summarize([], "pair_prior", date.today()).keys())
+    fields = base_fields + stat_fields
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     feature_count = 0
