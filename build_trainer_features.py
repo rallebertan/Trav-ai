@@ -152,7 +152,7 @@ def main():
             history.sort(key=lambda x: (x["date"], x["race_id"], x["start_number"]))
 
     base_fields = [
-        "race_date", "race_id", "trainer_id", "trainer_name", "driver_id",
+        "race_date", "race_id", "trainer_id", "trainer_name", "driver_id", "trainer_max_history_date",
         "driver_name", "horse_id", "horse_name", "start_number", "track",
         "current_finish_position", "current_result_status",
     ]
@@ -170,6 +170,8 @@ def main():
             cutoff = current["date"]
             trainer_history = [x for x in by_trainer[current["trainer_id"]]
                                if x["date"] < cutoff and x["status"] not in ("", "okänd")]
+            valid_trainer_history = [x for x in trainer_history if x["status"] not in ("", "okänd", "struken")]
+            max_history_date = max((x["date"] for x in valid_trainer_history), default=None)
             track_history = [x for x in by_track[(current["trainer_id"], current["track"])]
                              if x["date"] < cutoff and x["status"] not in ("", "okänd")]
             horse_history = [x for x in by_trainer_horse.get(
@@ -189,6 +191,7 @@ def main():
                 "horse_id": current["horse_id"],
                 "horse_name": current["horse_name"],
                 "start_number": current["start_number"],
+                "trainer_max_history_date": max_history_date.isoformat() if max_history_date else "",
                 "track": current["track"],
                 "current_finish_position": current["place"] if current["place"] is not None else "",
                 "current_result_status": current["status"],
