@@ -1,10 +1,9 @@
 """Merge horse, driver and trainer historical features into one start-level file.
 
-Join key: race_id + start_number. The driver file is the master because it
-contains all imported starts. Missing horse/trainer history remains blank.
-Aborts on duplicate keys or conflicting identities/labels.
-No database changes and no model training.
-Run: python merge_historical_features.py
+Join key: race_id + start_number. Driver data is the master (all starts).
+Shared descriptive columns already in the master are not duplicated.
+Any genuine feature-name collision is source-prefixed automatically.
+Missing horse/trainer rows remain blank. No database changes or model training.
 """
 from __future__ import annotations
 
@@ -49,6 +48,23 @@ def index_rows(rows, path):
     return indexed
 
 
+def make_column_map(source_fields, existing_fields, source_prefix):
+    mapping = {}
+    for field in source_fields:
+        if field in KEY or field in IDENTITY:
+            continue
+        # The driver/master row already carries shared race and start metadata.
+        if field in existing_fields:
+            continue
+        output_name = field
+        if output_name in mapping.values() or output_name in existing_fields:
+            output_name = f"{source_prefix}_{field}"
+        if output_name in existing_fields or output_name in mapping.values():
+            raise SystemExit(f"Kan inte skapa unikt kolumnnamn för {source_prefix}.{field}")
+        mapping[field] = output_name
+    return mapping
+
+
 def main():
     horse_rows, horse_fields = read_csv(HORSE)
     driver_rows, driver_fields = read_csv(DRIVER)
@@ -63,28 +79,26 @@ def main():
     if not set(trainer).issubset(set(driver)):
         raise SystemExit("Tränarfilen innehåller startnycklar som saknas i kuskfilen.")
 
-    # Verify overlapping identity/target fields before selecting the master row.
     conflicts = Counter()
     for source_name, source in (("horse", horse), ("trainer", trainer)):
         for key, row in source.items():
             base = driver[key]
             for field in IDENTITY:
-                left, right = base.get(field, "").strip(), row.get(field, "").strip()
+                left = base.get(field, "").strip()
+                right = row.get(field, "").strip()
                 if left and right and left != right:
                     conflicts[(source_name, field)] += 1
     if conflicts:
-        details = ", ".join(f"{name}.{field}={count}" for (name, field), count in conflicts.items())
-        raise SystemExit("Identitets-/resultatkonflikter, avbryter sammanslagning: " + details)
+        details = ", ".join(
+            f"{name}.{field}={count}" for (name, field), count in conflicts.items()
+        )
+        raise SystemExit("Identitets-/resultatkonflikter, avbryter: " + details)
 
-    common = set(KEY) | set(IDENTITY)
-    driver_feature_fields = [f for f in driver_fields if f not in common]
-    horse_feature_fields = [f for f in horse_fields if f not in common]
-    trainer_feature_fields = [f for f in trainer_fields if f not in common]
     output_fields = list(driver_fields)
-    for field in horse_feature_fields + trainer_feature_fields:
-        if field in output_fields:
-            raise SystemExit(f"Kolumnkrock i sammanslagningen: {field}")
-        output_fields.append(field)
+    horse_map = make_column_map(horse_fields, output_fields, "horse")
+    output_fields.extend(horse_map.values())
+    trainer_map = make_column_map(trainer_fields, output_fields, "trainer")
+    output_fields.extend(trainer_map.values())
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     matched_horse = matched_trainer = 0
@@ -98,14 +112,10 @@ def main():
             output = dict(base)
             if horse_row:
                 matched_horse += 1
-                output.update({f: horse_row.get(f, "") for f in horse_feature_fields})
-            else:
-                output.update({f: "" for f in horse_feature_fields})
+                output.update({dest: horse_row.get(src, "") for src, dest in horse_map.items()})
             if trainer_row:
                 matched_trainer += 1
-                output.update({f: trainer_row.get(f, "") for f in trainer_feature_fields})
-            else:
-                output.update({f: "" for f in trainer_feature_fields})
+                output.update({dest: trainer_row.get(src, "") for src, dest in trainer_map.items()})
             writer.writerow(output)
 
     print("=== TRAV-AI: SAMMANSLAGNA HISTORIKFEATURES ===")
@@ -114,9 +124,10 @@ def main():
     print(f"Tränarhistorik kopplad: {matched_trainer}/{len(driver_rows)}")
     print(f"Saknad hästhistorik: {len(driver_rows) - matched_horse}")
     print(f"Saknad tränarhistorik: {len(driver_rows) - matched_trainer}")
-    print(f"Antal featurekolumner: {len(output_fields)}")
+    print(f"Antal kolumner: {len(output_fields)}")
     print(f"Skapad fil: {OUTPUT}")
     print("Join: race_id + start_number. En rad per start.")
+    print("Delade grundfält behålls en gång; historikfält från alla tre källor behålls.")
     print("Ingen databas ändras och ingen modell tränas.")
 
 
