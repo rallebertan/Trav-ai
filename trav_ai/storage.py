@@ -108,6 +108,34 @@ def extract_horses(obj):
     walk(obj)
     return found
 
+def classify_result_status(scratched, disqualified, galloped, finish, finish_order):
+    """Classify a start without discarding ATG's original result fields."""
+    if scratched:
+        return "struken"
+    if disqualified:
+        return "diskvalificerad"
+    if galloped:
+        return "galopp"
+
+    try:
+        finish_number = float(finish) if finish is not None else None
+    except (TypeError, ValueError):
+        finish_number = None
+
+    try:
+        finish_order_number = int(finish_order) if finish_order is not None else None
+    except (TypeError, ValueError):
+        finish_order_number = None
+
+    if finish_number is not None and finish_number > 0:
+        return "placerad"
+    # place=0 means no official placing. finishOrder records the order,
+    # including low finishing positions outside the prize places.
+    if finish_number == 0 and finish_order_number is not None and finish_order_number > 0:
+        return "opplacerad"
+    return "okänd"
+
+
 def save_race(conn, race_id, game_id, payload, race_number=None):
     now = datetime.now(timezone.utc).isoformat()
     conn.execute(
@@ -154,33 +182,21 @@ def save_race(conn, race_id, game_id, payload, race_number=None):
         shoes = horse.get("shoes") if "shoes" in horse else first(horse, ["shoeInfo", "shoeing"])
         sulky = horse.get("sulky") if "sulky" in horse else first(horse, ["sulkyInfo", "cart"])
 
-        scratched = horse.get("scratched", False)
+        race_result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+        scratchings = race_result.get("scratchings", [])
+        scratched_numbers = {str(value) for value in scratchings} if isinstance(scratchings, list) else set()
+        # ATG marks some withdrawn starts with out=true; other meetings expose
+        # the same information through race.result.scratchings.
+        scratched = (
+            horse.get("scratched") is True
+            or horse.get("out") is True
+            or (number is not None and str(number) in scratched_numbers)
+        )
         galloped = result.get("galloped", False)
         disqualified = result.get("disqualified", False)
-
-        # Classify the result while preserving ATG's original finish values.
-        try:
-            finish_number = float(finish) if finish is not None else None
-        except (TypeError, ValueError):
-            finish_number = None
-
-        try:
-            finish_order_number = int(finish_order) if finish_order is not None else None
-        except (TypeError, ValueError):
-            finish_order_number = None
-
-        if scratched is True:
-            result_status = "struken"
-        elif disqualified is True:
-            result_status = "diskvalificerad"
-        elif galloped is True:
-            result_status = "galopp"
-        elif finish_number is not None and finish_number > 0:
-            result_status = "placerad"
-        elif finish_number == 0 and finish_order_number is not None and 7 <= finish_order_number <= 14:
-            result_status = "opplacerad"
-        else:
-            result_status = "okänd"
+        result_status = classify_result_status(
+            scratched, disqualified, galloped, finish, finish_order
+        )
 
         key = f"{race_id}:{number or name or len(horse)}"
         values = (
