@@ -30,6 +30,9 @@ FORM_CANDIDATES = (
     "prior_90d_win_rate", "prior_90d_top3_rate",
     "prior_365d_starts", "prior_365d_wins", "prior_365d_top3",
     "prior_365d_win_rate", "prior_365d_top3_rate",
+    "last3_avg_finish", "last5_avg_finish", "last3_top3_rate",
+    "last5_top3_rate", "recent_form_trend", "last5_gallops",
+    "last10_gallops", "last5_gallop_rate", "last10_gallop_rate",
 )
 BOOTSTRAPS = 2000
 SEED = 20261216
