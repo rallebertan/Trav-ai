@@ -1,0 +1,271 @@
+"""Leakage-safe opponent-quality experiment for Trav-AI.
+
+For each historical start, estimates the strength of the other horses in that
+race using only each opponent's own pre-race record at that historical date.
+For a current start, summarizes opponent strength from the horse's previous
+races (strictly earlier calendar dates). No current/future results or odds are
+used as features. Does not change the live model or locked predictions.
+
+Run after rebuilding/merging historical features:
+  python evaluate_opponent_quality.py
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import (
+    average_precision_score, brier_score_loss, log_loss, roc_auc_score,
+)
+
+from evaluate_error_analysis import (
+    DATA_PATH, MODEL_DIR, FOLDS, PREFIXES, load_data, make_model
+)
+
+CONTEXT = ["post_position", "distance", "start_method", "track"]
+BOOTSTRAPS = 2000
+SEED = 20261217
+OPPONENT_FEATURES = [
+    "opponent_strength_last3",
+    "opponent_strength_last5",
+    "opponent_strength_trend",
+    "opponent_strength_best_last5",
+    "opponent_history_races",
+]
+
+
+def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
+    required = {
+        "race_id", "start_number", "horse_id", "race_date",
+        "prior_starts", "prior_top3",
+    }
+    missing = sorted(required - set(df.columns))
+    if missing:
+        raise SystemExit("Saknar kolumner för motståndaranalys: " + ", ".join(missing))
+
+    out = df.copy()
+    for col in ("prior_starts", "prior_top3"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0)
+
+    # Empirical-Bayes style shrinkage toward a 30% top-three rate. This is
+    # calculated from the opponent's record strictly before that past race.
+    out["_pre_race_strength"] = (
+        (out["prior_top3"] + 3.0) / (out["prior_starts"] + 10.0)
+    )
+
+    # For each starter, summarize the other starters' pre-race strength.
+    race_rows = []
+    for race_id, race in out.groupby("race_id", sort=False):
+        vals = race["_pre_race_strength"].to_numpy(dtype=float)
+        ids = race["horse_id"].fillna("").astype(str).to_numpy()
+        for idx, (_, row) in enumerate(race.iterrows()):
+            others = vals[ids != ids[idx]]
+            if len(others) == 0:
+                others = vals[np.arange(len(vals)) != idx]
+            race_rows.append({
+                "race_id": str(race_id),
+                "start_number": str(row["start_number"]),
+                "_opponent_strength": float(np.mean(others)) if len(others) else np.nan,
+                "_opponent_best": float(np.max(others)) if len(others) else np.nan,
+            })
+    race_strength = pd.DataFrame(race_rows)
+    out["race_id"] = out["race_id"].astype(str)
+    out["start_number"] = out["start_number"].astype(str)
+    out = out.merge(race_strength, on=["race_id", "start_number"], how="left", validate="one_to_one")
+
+    # Aggregate only prior calendar dates for the same horse. Same-day starts
+    # are excluded to avoid uncertain within-day ordering.
+    out["horse_id"] = out["horse_id"].fillna("").astype(str)
+    out["race_date"] = pd.to_datetime(out["race_date"], errors="coerce")
+    out = out.sort_values(["horse_id", "race_date", "race_id"]).copy()
+    feature_rows = []
+    for horse_id, group in out.groupby("horse_id", sort=False):
+        if not horse_id:
+            continue
+        records = group.to_dict("records")
+        for current in records:
+            current_date = current["race_date"]
+            if pd.isna(current_date):
+                continue
+            hist = [
+                r for r in records
+                if pd.notna(r["race_date"]) and r["race_date"] < current_date
+                and pd.notna(r["_opponent_strength"])
+            ]
+            hist.sort(key=lambda r: (r["race_date"], str(r["race_id"])))
+            last3 = hist[-3:]
+            last5 = hist[-5:]
+            previous3 = hist[-6:-3]
+            last3_vals = [r["_opponent_strength"] for r in last3]
+            last5_vals = [r["_opponent_strength"] for r in last5]
+            previous_vals = [r["_opponent_strength"] for r in previous3]
+            feature_rows.append({
+                "race_id": str(current["race_id"]),
+                "start_number": str(current["start_number"]),
+                "opponent_strength_last3": float(np.mean(last3_vals)) if last3_vals else np.nan,
+                "opponent_strength_last5": float(np.mean(last5_vals)) if last5_vals else np.nan,
+                "opponent_strength_trend": (
+                    float(np.mean(previous_vals) - np.mean(last3_vals))
+                    if previous_vals and last3_vals else np.nan
+                ),
+                "opponent_strength_best_last5": (
+                    float(np.max([r["_opponent_best"] for r in last5]))
+                    if last5 else np.nan
+                ),
+                "opponent_history_races": len(hist),
+            })
+    features = pd.DataFrame(feature_rows)
+    out = out.drop(columns=["_pre_race_strength", "_opponent_strength", "_opponent_best"])
+    out = out.merge(
+        features, on=["race_id", "start_number"], how="left", validate="one_to_one"
+    )
+    return out
+
+
+def race_metrics(frame: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for key, race in frame.groupby("race_key", sort=False):
+        ranked = race.sort_values(["prediction", "start_number"], ascending=[False, True])
+        winners = ranked[ranked.current_finish_position.eq(1)]
+        if winners.empty:
+            continue
+        winner_rank = int(np.flatnonzero(
+            ranked.index.to_numpy() == winners.index[0]
+        )[0]) + 1
+        top3 = ranked.head(min(3, len(ranked)))
+        rows.append({
+            "race_key": key,
+            "top3_precision": float(top3.target_top3.sum() / len(top3)),
+            "winner_in_top3": float(winner_rank <= 3),
+            "winner_top1": float(winner_rank == 1),
+        })
+    return pd.DataFrame(rows)
+
+
+def bootstrap_delta(base, candidate, metric):
+    merged = base[["race_key", metric]].merge(
+        candidate[["race_key", metric]], on="race_key", suffixes=("_base", "_candidate")
+    )
+    delta = (merged[f"{metric}_candidate"] - merged[f"{metric}_base"]).to_numpy(float)
+    rng = np.random.default_rng(SEED)
+    samples = np.empty(BOOTSTRAPS)
+    for i in range(BOOTSTRAPS):
+        samples[i] = rng.choice(delta, size=len(delta), replace=True).mean()
+    return {
+        "mean_delta": float(delta.mean()),
+        "ci_2_5": float(np.quantile(samples, 0.025)),
+        "ci_97_5": float(np.quantile(samples, 0.975)),
+    }
+
+
+def main():
+    df, groups = load_data()
+    # Re-read the merged source so that opponent features can be built from all
+    # available starters, including races outside the standard model population.
+    raw = pd.read_csv(DATA_PATH, dtype={"race_id": "string", "start_number": "string"})
+    raw["race_date"] = pd.to_datetime(raw["race_date"], errors="coerce")
+    raw = add_opponent_features(raw)
+    df = df.merge(
+        raw[["race_id", "start_number", *OPPONENT_FEATURES]],
+        on=["race_id", "start_number"], how="left", validate="one_to_one"
+    )
+    for col in OPPONENT_FEATURES:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    base_numeric = groups["trainer"] + groups["driver"]
+    context = [c for c in CONTEXT if c in df.columns]
+    variants = {
+        "baseline": [],
+        "opponent_last3_5": [
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_history_races",
+        ],
+        "opponent_full": OPPONENT_FEATURES,
+    }
+    predictions = {name: [] for name in variants}
+    fold_rows = []
+
+    for start, end in FOLDS:
+        a, b = pd.Timestamp(start), pd.Timestamp(end)
+        train = df[df.race_date < a].copy()
+        test = df[(df.race_date >= a) & (df.race_date < b)].copy()
+        if train.empty or test.empty or train.target_top3.nunique() < 2:
+            continue
+        test["race_key"] = (
+            test["race_date"].dt.strftime("%Y-%m-%d").fillna("")
+            + "|" + test["track"].astype(str)
+            + "|" + test["race_id"].astype(str)
+        )
+        for name, opponent_cols in variants.items():
+            numeric = base_numeric + opponent_cols
+            model = make_model(numeric, context)
+            model.fit(train[numeric + context], train.target_top3)
+            scored = test.copy()
+            scored["prediction"] = model.predict_proba(
+                scored[numeric + context]
+            )[:, 1]
+            predictions[name].append(scored)
+            rm = race_metrics(scored)
+            fold_rows.append({
+                "variant": name, "fold": f"{start}–{end}",
+                "test_rows": len(scored), "test_races": len(rm),
+                "roc_auc": roc_auc_score(scored.target_top3, scored.prediction),
+                "average_precision": average_precision_score(scored.target_top3, scored.prediction),
+                "brier": brier_score_loss(scored.target_top3, scored.prediction),
+                "log_loss": log_loss(scored.target_top3, scored.prediction),
+                "top3_precision": rm.top3_precision.mean(),
+                "winner_in_top3": rm.winner_in_top3.mean(),
+                "winner_top1": rm.winner_top1.mean(),
+                "feature_count": len(numeric) + len(context),
+            })
+
+    if any(not predictions[name] for name in variants):
+        raise SystemExit("Minst en variant saknar testprognoser.")
+    all_preds = {name: pd.concat(parts, ignore_index=True)
+                 for name, parts in predictions.items()}
+    race_results = {name: race_metrics(frame).set_index("race_key")
+                    for name, frame in all_preds.items()}
+    summary = []
+    for name, frame in all_preds.items():
+        rm = race_results[name]
+        summary.append({
+            "variant": name, "test_rows": len(frame), "test_races": len(rm),
+            "roc_auc": roc_auc_score(frame.target_top3, frame.prediction),
+            "average_precision": average_precision_score(frame.target_top3, frame.prediction),
+            "brier": brier_score_loss(frame.target_top3, frame.prediction),
+            "log_loss": log_loss(frame.target_top3, frame.prediction),
+            "top3_precision": rm.top3_precision.mean(),
+            "winner_in_top3": rm.winner_in_top3.mean(),
+            "winner_top1": rm.winner_top1.mean(),
+        })
+    base = race_results["baseline"].reset_index()
+    deltas = []
+    for name in variants:
+        if name == "baseline":
+            continue
+        candidate = race_results[name].reset_index()
+        for metric in ("top3_precision", "winner_in_top3", "winner_top1"):
+            deltas.append({
+                "variant": name, "metric": metric,
+                **bootstrap_delta(base, candidate, metric),
+            })
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(summary).to_csv(MODEL_DIR / "opponent_quality_summary.csv", index=False)
+    pd.DataFrame(fold_rows).to_csv(MODEL_DIR / "opponent_quality_folds.csv", index=False)
+    pd.DataFrame(deltas).to_csv(MODEL_DIR / "opponent_quality_bootstrap.csv", index=False)
+
+    print("=== TRAV-AI: MOTSTÅNDSKVALITET ===")
+    print(f"Teststarter: {len(all_preds['baseline'])} | lopp: {len(base)}")
+    print(pd.DataFrame(summary).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+    print("\n=== PER TIDSPERIOD ===")
+    print(pd.DataFrame(fold_rows).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+    print("\n=== PARAD BOOTSTRAP MOT BASELINE (95 % KI) ===")
+    print(pd.DataFrame(deltas).to_string(index=False, float_format=lambda x: f"{x:.5f}"))
+    print("\nSparat i models/opponent_quality_*.csv")
+    print("Motståndarnas styrka mäts med deras historik före respektive historiskt lopp.")
+    print("Samma dags starter och aktuella/framtida resultat används inte som features.")
+    print("Experimentet ändrar inte huvudmodellen eller låsta prognoser.")
+
+
+if __name__ == "__main__":
+    main()
