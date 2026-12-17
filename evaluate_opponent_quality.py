@@ -46,6 +46,37 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
     for col in ("prior_starts", "prior_top3"):
         out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0)
 
+    # Independently audit the source history boundary. build_historical_features.py
+    # records the latest date used for each horse's historical aggregates.
+    if "horse_max_history_date" not in out.columns:
+        raise SystemExit("Läckagekontroll: saknar horse_max_history_date i källdatan.")
+    out["race_date"] = pd.to_datetime(out["race_date"], errors="coerce")
+    out["_max_history_date"] = pd.to_datetime(out["horse_max_history_date"], errors="coerce")
+    has_history = out["_max_history_date"].notna()
+    bad_dates = has_history & (
+        out["race_date"].isna() | (out["_max_history_date"] >= out["race_date"])
+    )
+    if bad_dates.any():
+        examples = out.loc[bad_dates, ["race_id", "horse_id", "race_date", "horse_max_history_date"]].head(5)
+        raise SystemExit(
+            "Läckagekontroll: historikdatum är samma dag/senare än loppdatum.\n"
+            + examples.to_string(index=False)
+        )
+    invalid_counts = (
+        (out["prior_starts"] < 0)
+        | (out["prior_top3"] < 0)
+        | (out["prior_top3"] > out["prior_starts"])
+    )
+    if invalid_counts.any():
+        raise SystemExit(f"Läckagekontroll: {int(invalid_counts.sum())} rader har orimliga historikräkningar.")
+    print(
+        "Historikdatum-audit: "
+        f"{int(has_history.sum()):,} rader med historik kontrollerade; "
+        f"{int((~has_history).sum()):,} utan tidigare historik; "
+        f"0 rader med historik från samma dag eller senare."
+    )
+    out = out.drop(columns=["_max_history_date"])
+
     # Empirical-Bayes style shrinkage toward a 30% top-three rate. This is
     # calculated from the opponent's record strictly before that past race.
     out["_pre_race_strength"] = (
