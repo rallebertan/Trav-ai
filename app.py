@@ -127,15 +127,25 @@ with t0:
     if not prediction_files:
         st.info("Inga låsta prognoser hittades ännu. Kör exempelvis i terminalen: python lock_live_predictions.py --date YYYY-MM-DD")
     else:
-        frames = []
+        # Keep only the newest prediction file for each target date. Older
+        # immutable runs remain on disk for research, but must not be merged
+        # into the current-day view because that duplicates every runner.
+        latest_by_date = {}
         for prediction_file in prediction_files:
             try:
                 part = pd.read_csv(prediction_file)
-                if not part.empty:
+                if part.empty or "race_date" not in part.columns:
+                    continue
+                file_dates = pd.to_datetime(part["race_date"], errors="coerce").dropna()
+                if file_dates.empty:
+                    continue
+                target_key = file_dates.dt.strftime("%Y-%m-%d").mode().iloc[0]
+                if target_key not in latest_by_date:
                     part["source_file"] = prediction_file.name
-                    frames.append(part)
+                    latest_by_date[target_key] = part
             except Exception:
                 continue
+        frames = list(latest_by_date.values())
         if not frames:
             st.warning("Det finns prognosfiler, men ingen kunde läsas.")
         else:
