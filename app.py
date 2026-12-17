@@ -257,16 +257,31 @@ if horse_options:
         if days_rest is not None:
             evidence.append(f"Vila sedan senaste start: {int(days_rest)} dagar.")
 
+        def sample_quality(count):
+            if count is None or count < 10:
+                return "⚪ För litet underlag"
+            if count < 30:
+                return "🟡 Begränsat underlag"
+            if count < 100:
+                return "🟠 Måttligt underlag"
+            return "🟢 Större underlag"
+
+        if starts is not None:
+            evidence.append(
+                f"**Hästens statistikunderlag:** {sample_quality(starts)} "
+                f"({int(starts)} starter). Procentsatserna för hästen ska tolkas försiktigt."
+            )
+
         for prefix, label in (("driver_prior", "Kusk"), ("trainer_prior", "Tränare")):
             count = number_value(f"{prefix}_starts")
             win_rate = pct_text(f"{prefix}_win_rate")
             top_rate = pct_text(f"{prefix}_top3_rate")
             if count is not None:
                 evidence.append(
-                    f"{label}: {int(count)} tidigare starter"
+                    f"**{label}:** {int(count)} tidigare starter"
                     + (f", segerandel {win_rate}" if win_rate is not None else "")
                     + (f", topp 3-andel {top_rate}" if top_rate is not None else "")
-                    + "."
+                    + f". {sample_quality(count)}."
                 )
         opponent = number_value("opponent_strength_last5")
         if opponent is not None:
@@ -280,8 +295,10 @@ if horse_options:
                 "Nya prognoskörningar sparar dessa från och med nästa låsning."
             )
         st.caption(
-            "Faktorerna är historiska och beräknade före tävlingsdagen. "
-            "De beskriver underlaget, inte säkra orsaker eller en garanti för utfallet."
+            "Underlagsnivåerna är enkla riktmärken baserade på antal tidigare starter: "
+            "under 10 = för litet, 10–29 = begränsat, 30–99 = måttligt, 100 eller fler = större. "
+            "Detta mäter datamängd, inte statistisk säkerhet eller garanti för framtida resultat. "
+            "Faktorerna är historiska och beräknade före tävlingsdagen."
         )
     else:
         st.info("Individuella modellrader saknas för den här hästen i prognosfilen.")
