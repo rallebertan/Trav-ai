@@ -126,6 +126,67 @@ if "model_probability_top3" in frozen:
     display["Topp 3"] = frozen["model_probability_top3"].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
 st.dataframe(display, use_container_width=True, hide_index=True)
 
+st.subheader("Hästanalys")
+horse_options = frozen["start_number"].astype(str).tolist() if "start_number" in frozen else []
+horse_labels = {}
+for _, horse_row in frozen.iterrows():
+    horse_no = str(horse_row.get("start_number", ""))
+    horse_name = str(horse_row.get("horse_name", "Okänd häst"))
+    horse_labels[horse_no] = f"{horse_no} – {horse_name}"
+if horse_options:
+    selected_horse_no = st.selectbox(
+        "Välj häst för fördjupad analys",
+        horse_options,
+        format_func=lambda value: horse_labels.get(str(value), str(value)),
+        key=f"horse_detail_{selected_id}",
+    )
+    horse = frozen[frozen["start_number"].astype(str).eq(str(selected_horse_no))].iloc[0]
+    horse_name = str(horse.get("horse_name", "Okänd häst"))
+    horse_rank = int(horse["Rank"])
+    probability = horse.get("model_probability_top3")
+    detail_a, detail_b, detail_c = st.columns(3)
+    detail_a.metric("Konsensusrank", horse_rank)
+    detail_b.metric("Topp 3-sannolikhet", f"{probability:.1%}" if pd.notna(probability) else "—")
+    detail_c.metric("Modeller", int(horse.get("model_count", 0)))
+    st.markdown(f"**{horse_name}**")
+    if pd.notna(horse.get("driver_name")):
+        st.write(f"Kusk: {horse.get('driver_name')}")
+    if pd.notna(horse.get("trainer_name")):
+        st.write(f"Tränare: {horse.get('trainer_name')}")
+
+    individual = race[race["start_number"].astype(str).eq(str(selected_horse_no))].copy()
+    if not individual.empty:
+        individual["model_rank"] = pd.to_numeric(individual["model_rank"], errors="coerce")
+        individual["model_probability_top3"] = pd.to_numeric(individual["model_probability_top3"], errors="coerce")
+        individual = individual.sort_values("model_rank")
+        individual_display = individual[["model_version", "model_rank", "model_probability_top3"]].rename(
+            columns={
+                "model_version": "Modell",
+                "model_rank": "Modellrank",
+                "model_probability_top3": "Topp 3-sannolikhet",
+            }
+        )
+        individual_display["Topp 3-sannolikhet"] = individual_display["Topp 3-sannolikhet"].map(
+            lambda value: f"{value:.1%}" if pd.notna(value) else "—"
+        )
+        individual_display["Modellrank"] = individual_display["Modellrank"].map(
+            lambda value: f"{value:.1f}" if pd.notna(value) else "—"
+        )
+        st.caption("Så här bedömde de tre separata modellerna hästen:")
+        st.dataframe(individual_display, use_container_width=True, hide_index=True)
+        valid_ranks = individual["model_rank"].dropna()
+        if len(valid_ranks) >= 2:
+            spread = float(valid_ranks.max() - valid_ranks.min())
+            if spread >= 4:
+                st.warning(f"Modellerna är tydligt oense om hästen (rankningsspridning {spread:.1f}).")
+            elif spread <= 1:
+                st.success("Modellerna är relativt överens om hästens ranking.")
+            else:
+                st.info(f"Viss skillnad mellan modellerna (rankningsspridning {spread:.1f}).")
+    else:
+        st.info("Individuella modellrader saknas för den här hästen i prognosfilen.")
+    st.caption("Analysen visar modellernas ranking och topp 3-bedömning. Den är inte en garanti eller spelrekommendation.")
+
 top = frozen.head(3)
 st.subheader("Gemensam topp 3")
 for row in top.itertuples():
