@@ -9,7 +9,7 @@ from trav_ai.storage import connect, save_snapshot, save_meeting, save_race
 st.set_page_config(
     page_title="Trav-AI",
     page_icon="🏇",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
@@ -58,6 +58,11 @@ st.markdown("""
         [data-testid="stMetricValue"] { font-size: 1.35rem; }
         [data-testid="stHorizontalBlock"] {
             gap: .45rem;
+            flex-wrap: wrap;
+        }
+        [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            flex: 1 1 calc(50% - .45rem) !important;
+            min-width: calc(50% - .45rem) !important;
         }
         [data-testid="stSidebar"] {
             min-width: min(86vw, 340px);
@@ -70,7 +75,11 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.title("🏇 Trav-AI")
-st.caption("Din personliga travanalys – mobilanpassad översikt och historik.")
+st.caption("Din personliga travanalys – samma verktyg på dator, surfplatta och mobil.")
+st.markdown(
+    '<div style="border:1px solid rgba(128,128,128,.22);border-radius:14px;padding:16px 18px;margin:8px 0 18px 0;background:var(--secondary-background-color)"><div style="font-size:1.05rem;font-weight:650">Din travcentral</div><div style="opacity:.78;font-size:.92rem;margin-top:4px">Samla startlistor, följ modellernas prognoser och mät resultaten över tid.</div></div>',
+    unsafe_allow_html=True,
+)
 conn = connect(); client = AtgClient()
 with st.sidebar:
     st.header("Datainsamling")
