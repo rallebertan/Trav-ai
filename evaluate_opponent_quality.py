@@ -267,11 +267,12 @@ def main():
         scored["is_winner"] = scored["current_finish_position"].eq(1)
         scored["is_actual_top3"] = scored["target_top3"].eq(1)
         scored["top3_pick"] = scored["model_rank"].le(3)
-        runner_parts.append(scored[[
+        runner_columns = [
             "race_key", "race_date", "track", "race_id", "model_variant",
             "horse_name", "start_number", "driver_name", "current_finish_position",
             "prediction", "model_rank", "is_winner", "is_actual_top3", "top3_pick",
-        ]].copy())
+        ]
+        runner_parts.append(scored[[c for c in runner_columns if c in scored.columns]].copy())
 
         for race_key, race in scored.groupby("race_key", sort=False):
             winner_rows = race[race["is_winner"]]
