@@ -236,6 +236,56 @@ def main():
         for metric in ("top3_precision", "winner_in_top3", "winner_top1"):
             deltas.append({"variant": name, "metric": metric, **bootstrap_delta(base, candidate, metric)})
 
+
+    # Direct paired comparison: does horse form add value beyond opponent quality?
+    opponent = race_results["opponent_full"].reset_index()
+    combined = race_results["opponent_plus_form"].reset_index()
+    pairwise = []
+    for metric in ("top3_precision", "winner_in_top3", "winner_top1"):
+        pairwise.append({
+            "comparison": "opponent_plus_form_vs_opponent_full",
+            "metric": metric,
+            **bootstrap_delta(opponent, combined, metric),
+        })
+
+    # Descriptive subgroup analysis on the exact same races.
+    characteristics = all_preds["baseline"].groupby("race_key", as_index=False).agg(
+        distance=("distance", "first"),
+        start_method=("start_method", "first"),
+        field_size=("start_number", "count"),
+    )
+    characteristics["distance"] = pd.to_numeric(characteristics["distance"], errors="coerce")
+    characteristics["field_size"] = pd.to_numeric(characteristics["field_size"], errors="coerce")
+    characteristics["distance_group"] = pd.cut(
+        characteristics["distance"],
+        bins=[-np.inf, 1640, 2140, np.inf],
+        labels=["kort (upp till 1640)", "medel (1641–2140)", "lång (över 2140)"],
+    )
+    characteristics["field_group"] = pd.cut(
+        characteristics["field_size"],
+        bins=[-np.inf, 7, 11, np.inf],
+        labels=["litet (1–7)", "mellan (8–11)", "stort (12+)"],
+    )
+
+    subgroup_rows = []
+    for dimension in ("distance_group", "start_method", "field_group"):
+        for group_value, race_keys in characteristics.groupby(dimension, observed=True):
+            keys = set(race_keys["race_key"])
+            if len(keys) < 30:
+                continue
+            opp = opponent[opponent.race_key.isin(keys)].set_index("race_key")
+            comb = combined[combined.race_key.isin(keys)].set_index("race_key")
+            common = opp.index.intersection(comb.index)
+            for metric in ("top3_precision", "winner_in_top3", "winner_top1"):
+                delta = (comb.loc[common, metric] - opp.loc[common, metric]).mean()
+                subgroup_rows.append({
+                    "dimension": dimension,
+                    "group": str(group_value),
+                    "races": len(common),
+                    "metric": metric,
+                    "delta_combined_minus_opponent": float(delta),
+                })
+
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(summary).to_csv(MODEL_DIR / "combined_features_summary.csv", index=False)
     pd.DataFrame(fold_rows).to_csv(MODEL_DIR / "combined_features_folds.csv", index=False)
@@ -247,6 +297,12 @@ def main():
     print(pd.DataFrame(fold_rows).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     print("\n=== PARAD BOOTSTRAP MOT BASELINE (95 % KI) ===")
     print(pd.DataFrame(deltas).to_string(index=False, float_format=lambda x: f"{x:.5f}"))
+    print("\n=== DIREKT PARAD JÄMFÖRELSE: MOTSTÅND + FORM MOT ENBART MOTSTÅND ===")
+    print(pd.DataFrame(pairwise).to_string(index=False, float_format=lambda x: f"{x:.5f}"))
+    print("\n=== DELRESULTAT PER LOPPTYP (POSITIVT = KOMBINERAD MODELL BÄTTRE) ===")
+    print(pd.DataFrame(subgroup_rows).to_string(index=False, float_format=lambda x: f"{x:.5f}"))
+    pd.DataFrame(pairwise).to_csv(MODEL_DIR / "combined_features_pairwise.csv", index=False)
+    pd.DataFrame(subgroup_rows).to_csv(MODEL_DIR / "combined_features_subgroups.csv", index=False)
     print("\nSparat i models/combined_features_*.csv")
     print("Alla historiska features använder endast information före aktuellt tävlingsdatum.")
     print("Experimentet ändrar inte huvudmodellen eller låsta prognoser.")
