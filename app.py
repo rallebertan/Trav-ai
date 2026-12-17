@@ -211,9 +211,77 @@ if horse_options:
                 st.write("Osäkerhetssignal: den stora skillnaden mellan modellernas ranking gör hästen mer svårbedömd.")
             else:
                 st.write("Samstämmighetssignal: modellernas ranking ligger relativt nära varandra.")
+        # Explain only from feature values saved in the immutable prediction
+        # file. Missing values are omitted; no narrative is inferred from rank.
+        feature_row = individual.iloc[0]
+        st.markdown("**Historiska faktorer bakom bedömningen**")
+        evidence = []
+
+        def number_value(column):
+            value = pd.to_numeric(pd.Series([feature_row.get(column)]), errors="coerce").iloc[0]
+            return float(value) if pd.notna(value) else None
+
+        def pct_text(column):
+            value = number_value(column)
+            return f"{value:.0%}" if value is not None else None
+
+        starts = number_value("prior_starts")
+        if starts is not None:
+            wins = number_value("prior_wins")
+            top3_rate = pct_text("prior_top3_rate")
+            evidence.append(
+                f"Hästens historik: {int(starts)} tidigare starter"
+                + (f", {int(wins)} segrar" if wins is not None else "")
+                + (f", {top3_rate} topp 3" if top3_rate is not None else "")
+                + "."
+            )
+        last5 = feature_row.get("last5_prior_places")
+        if isinstance(last5, str) and last5.strip():
+            evidence.append(f"Senaste upp till fem registrerade placeringar: {last5.replace('|', ', ')}.")
+        avg3 = number_value("last3_avg_finish")
+        avg5 = number_value("last5_avg_finish")
+        if avg3 is not None or avg5 is not None:
+            parts = []
+            if avg3 is not None: parts.append(f"snittplacering senaste 3: {avg3:.1f}")
+            if avg5 is not None: parts.append(f"senaste 5: {avg5:.1f}")
+            evidence.append("Form: " + "; ".join(parts) + " (lägre placeringstal är bättre).")
+        trend = number_value("recent_form_trend")
+        if trend is not None:
+            if trend > 0:
+                evidence.append(f"Formtrend: positiv ({trend:.1f} placeringars förbättring enligt jämförelsen mellan föregående och senaste starter).")
+            elif trend < 0:
+                evidence.append(f"Formtrend: negativ ({abs(trend):.1f} placeringars försämring enligt samma jämförelse).")
+            else:
+                evidence.append("Formtrend: oförändrad enligt jämförelsen mellan tidigare och senaste starter.")
+        days_rest = number_value("days_since_last_start")
+        if days_rest is not None:
+            evidence.append(f"Vila sedan senaste start: {int(days_rest)} dagar.")
+
+        for prefix, label in (("driver_prior", "Kusk"), ("trainer_prior", "Tränare")):
+            count = number_value(f"{prefix}_starts")
+            win_rate = pct_text(f"{prefix}_win_rate")
+            top_rate = pct_text(f"{prefix}_top3_rate")
+            if count is not None:
+                evidence.append(
+                    f"{label}: {int(count)} tidigare starter"
+                    + (f", segerandel {win_rate}" if win_rate is not None else "")
+                    + (f", topp 3-andel {top_rate}" if top_rate is not None else "")
+                    + "."
+                )
+        opponent = number_value("opponent_strength_last5")
+        if opponent is not None:
+            evidence.append(f"Motstånd i hästens fem senaste lopp: styrkeindex {opponent:.3f} (modellens historiska mått).")
+        if evidence:
+            for item in evidence:
+                st.write(f"- {item}")
+        else:
+            st.info(
+                "Den här prognosfilen saknar sparade historiska förklaringsfaktorer. "
+                "Nya prognoskörningar sparar dessa från och med nästa låsning."
+            )
         st.caption(
-            "Förklaringen bygger på sparade modellrankingar och sannolikheter. "
-            "Detaljer om form, kusk, tränare och motstånd visas först när motsvarande hästfeatures sparas i prognosfilen."
+            "Faktorerna är historiska och beräknade före tävlingsdagen. "
+            "De beskriver underlaget, inte säkra orsaker eller en garanti för utfallet."
         )
     else:
         st.info("Individuella modellrader saknas för den här hästen i prognosfilen.")
