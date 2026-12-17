@@ -175,9 +175,22 @@ def main():
     context = [c for c in CONTEXT if c in df.columns]
     variants = {
         "baseline": [],
+        "opponent_last3_only": ["opponent_strength_last3"],
+        "opponent_last5_only": ["opponent_strength_last5"],
+        "opponent_trend_only": ["opponent_strength_trend"],
+        "opponent_best_only": ["opponent_strength_best_last5"],
+        "opponent_history_only": ["opponent_history_races"],
         "opponent_last3_5": [
             "opponent_strength_last3", "opponent_strength_last5",
             "opponent_history_races",
+        ],
+        "opponent_last3_5_trend": [
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_strength_trend", "opponent_history_races",
+        ],
+        "opponent_last3_5_best": [
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_strength_best_last5", "opponent_history_races",
         ],
         "opponent_full": OPPONENT_FEATURES,
     }
@@ -311,6 +324,7 @@ def main():
     print("\nSparat i models/opponent_quality_*.csv")
     print("Motståndarnas styrka mäts med deras historik före respektive historiskt lopp.")
     print("Samma dags starter och aktuella/framtida resultat används inte som features.")
+    print("Ablation: varje featuregrupp testas separat och i kombination på samma tidsbaserade foldar.")
     print("Experimentet ändrar inte huvudmodellen eller låsta prognoser.")
 
 
