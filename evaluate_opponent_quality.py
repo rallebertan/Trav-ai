@@ -66,6 +66,11 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
                 "start_number": str(row["start_number"]),
                 "_opponent_strength": float(np.mean(others)) if len(others) else np.nan,
                 "_opponent_best": float(np.max(others)) if len(others) else np.nan,
+                # Current field quality: opponents' historical top-3 rates,
+                # shrunk toward 30% before this race. No current-race result used.
+                "current_field_strength": float(np.mean(others)) if len(others) else np.nan,
+                "current_field_best_opponent": float(np.max(others)) if len(others) else np.nan,
+                "current_field_opponent_count": int(len(others)),
             })
     race_strength = pd.DataFrame(race_rows)
     out["race_id"] = out["race_id"].astype(str)
@@ -113,6 +118,13 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
             })
     features = pd.DataFrame(feature_rows)
     out = out.drop(columns=["_pre_race_strength", "_opponent_strength", "_opponent_best"])
+    out = out.merge(
+        race_strength[[
+            "race_id", "start_number", "current_field_strength",
+            "current_field_best_opponent", "current_field_opponent_count",
+        ]],
+        on=["race_id", "start_number"], how="left", validate="one_to_one"
+    )
     out = out.merge(
         features, on=["race_id", "start_number"], how="left", validate="one_to_one"
     )
@@ -171,8 +183,32 @@ def main():
 
     base_numeric = groups["trainer"] + groups["driver"]
     context = [c for c in CONTEXT if c in df.columns]
+    # Shrink noisy driver/trainer percentages toward conservative population
+    # priors. Small samples move more; large samples remain close to observed rates.
+    shrink_features = []
+    for entity in ("driver", "trainer"):
+        starts_col = f"{entity}_prior_starts"
+        for metric, prior in (("win_rate", 0.10), ("top3_rate", 0.30)):
+            rate_col = f"{entity}_prior_{metric}"
+            if starts_col in df.columns and rate_col in df.columns:
+                starts = pd.to_numeric(df[starts_col], errors="coerce").fillna(0).clip(lower=0)
+                rate = pd.to_numeric(df[rate_col], errors="coerce")
+                feature = f"{entity}_shrunk_{metric}"
+                df[feature] = ((rate.fillna(prior) * starts) + (prior * 30.0)) / (starts + 30.0)
+                shrink_features.append(feature)
+
+    field_features = [
+        c for c in (
+            "current_field_strength",
+            "current_field_best_opponent",
+            "current_field_opponent_count",
+        ) if c in df.columns
+    ]
     variants = {
         "baseline": [],
+        "sample_size_shrunk": shrink_features,
+        "current_field_strength": field_features,
+        "sample_shrunk_plus_field": shrink_features + field_features,
         "opponent_last3_only": ["opponent_strength_last3"],
         "opponent_last5_only": ["opponent_strength_last5"],
         "opponent_trend_only": ["opponent_strength_trend"],
