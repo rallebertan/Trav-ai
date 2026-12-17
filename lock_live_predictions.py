@@ -312,7 +312,7 @@ def main():
     json_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Träningsperiod: {metadata['training_start']} till {metadata['training_end']}")
     print(f"Träningslopp: {metadata['training_races']} | Träningsstarter: {metadata['training_rows']}")
-    print(f"Låsta lopp: {metadata['prediction_races']} | Låsta häststarter: {metadata['prediction_starts']}")
+    print(f"Låsta lopp: {metadata['prediction_races']} | Prognosstarter per modell: {metadata['prediction_starts_per_model']}")
     print("Lopp som fick prognos:")
     for _, row in output.drop_duplicates("race_id").sort_values("scheduled_start_utc").iterrows():
         print(f"  {row['track']} lopp {row['race_number']} – {row['scheduled_start_utc']}")
