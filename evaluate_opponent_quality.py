@@ -180,6 +180,10 @@ def main():
         "current_field_opponent_count",
     ]
     extra_features = [c for c in field_feature_names if c in raw.columns]
+    # The source loaded by load_data may already contain stale columns with
+    # these names. Drop them before merging the freshly recomputed values so
+    # pandas cannot suffix them as _x/_y and silently exclude them below.
+    df = df.drop(columns=[c for c in [*OPPONENT_FEATURES, *extra_features] if c in df.columns])
     df = df.merge(
         raw[["race_id", "start_number", *OPPONENT_FEATURES, *extra_features]],
         on=["race_id", "start_number"], how="left", validate="one_to_one"
