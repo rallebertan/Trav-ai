@@ -338,7 +338,18 @@ with t4:
                     st.info("Historikfilen innehåller inga giltiga lopp ännu.")
                 else:
                     versions = sorted(history["model_version"].fillna("unknown").astype(str).unique())
-                    selected_version = st.selectbox("Modellversion", ["Alla"] + versions, key="prospective_model_filter")
+                    performance_labels = {
+                        "trainer_driver_context_plus_10_relative_ranks": "Basmodell",
+                        "opponent_full_prospective": "Motståndare – full",
+                        "opponent_last3_5_trend_prospective": "Motståndare – 3/5 + trend",
+                        "consensus_3_models": "Konsensus – tre modeller",
+                    }
+                    selected_version = st.selectbox(
+                        "Modellversion",
+                        ["Alla"] + versions,
+                        format_func=lambda value: "Alla modeller" if value == "Alla" else performance_labels.get(value, value),
+                        key="prospective_model_filter",
+                    )
                     view = history.copy()
                     if selected_version != "Alla":
                         view = view[view["model_version"].astype(str).eq(selected_version)]
