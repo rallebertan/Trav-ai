@@ -212,19 +212,23 @@ with t0:
                         prob_wide = comparison.pivot_table(
                             index=horse_keys, columns="model_version", values="model_probability_top3", aggfunc="mean"
                         )
-                        compare_table = rank_wide.copy()
+                        compare_table = pd.DataFrame(index=rank_wide.index)
+                        compare_table["Medelrank"] = rank_wide.mean(axis=1)
                         for version in model_versions:
+                            short_label = {
+                                "trainer_driver_context_plus_10_relative_ranks": "Bas",
+                                "opponent_full_prospective": "Full",
+                                "opponent_last3_5_trend_prospective": "Trend",
+                            }.get(version, model_labels.get(version, version))
                             if version in rank_wide.columns:
-                                compare_table[f"{model_labels.get(version, version)} – rank"] = rank_wide[version]
+                                compare_table[f"{short_label} rank"] = rank_wide[version]
                             if version in prob_wide.columns:
-                                compare_table[f"{model_labels.get(version, version)} – topp 3"] = prob_wide[version].map(
+                                compare_table[f"{short_label} topp 3"] = prob_wide[version].map(
                                     lambda value: f"{value:.1%}" if pd.notna(value) else "—"
                                 )
                         compare_table = compare_table.reset_index()
                         compare_table = compare_table.rename(columns={"start_number": "Startnr", "horse_name": "Häst"})
-                        rank_columns = [c for c in compare_table.columns if c.endswith("– rank")]
-                        if rank_columns:
-                            compare_table = compare_table.sort_values(rank_columns[0], na_position="last")
+                        compare_table = compare_table.sort_values("Medelrank", na_position="last").drop(columns=["Medelrank"])
                         st.dataframe(compare_table, use_container_width=True, hide_index=True)
                         st.caption("En låg ranksiffra är bättre. Modellerna är ännu under prospektiv utvärdering och ska inte tolkas som säkra spelrekommendationer.")
                         locked_at = model_view["locked_at_utc"].iloc[0] if "locked_at_utc" in model_view and not model_view.empty else None
