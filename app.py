@@ -177,7 +177,16 @@ with t0:
                         selected_race_id = selected_race_label.split(" – ", 1)[1]
                         race_predictions = track_predictions[track_predictions["race_id"].astype(str).eq(selected_race_id)].copy()
                         model_versions = sorted(race_predictions["model_version"].dropna().astype(str).unique())
-                        selected_model = st.selectbox("AI-modell", model_versions)
+                        model_labels = {
+                            "trainer_driver_context_plus_10_relative_ranks": "Basmodell",
+                            "opponent_full_prospective": "Motståndare – full",
+                            "opponent_last3_5_trend_prospective": "Motståndare – 3/5 + trend",
+                        }
+                        selected_model = st.selectbox(
+                            "AI-modell",
+                            model_versions,
+                            format_func=lambda value: model_labels.get(value, value),
+                        )
                         model_view = race_predictions[race_predictions["model_version"].astype(str).eq(selected_model)].sort_values(["model_rank", "start_number"] if "start_number" in race_predictions else ["model_rank"]).copy()
                         model_view["Rank"] = model_view["model_rank"].astype("Int64")
                         model_view["Topp 3-sannolikhet"] = model_view["model_probability_top3"].map(lambda value: f"{value:.1%}" if pd.notna(value) else "—")
@@ -190,6 +199,34 @@ with t0:
                             "driver_name": "Kusk", "trainer_name": "Tränare",
                         })
                         st.dataframe(display, use_container_width=True, hide_index=True)
+
+                        st.markdown("### Jämför modellerna på samma lopp")
+                        st.caption("Rankningarna visar modellernas inbördes bedömning av samma hästar. Topp 3-sannolikheten avser placering bland de tre främsta.")
+                        comparison = race_predictions.copy()
+                        comparison["model_rank"] = pd.to_numeric(comparison["model_rank"], errors="coerce")
+                        comparison["model_probability_top3"] = pd.to_numeric(comparison["model_probability_top3"], errors="coerce")
+                        horse_keys = ["start_number", "horse_name"] if "start_number" in comparison else ["horse_name"]
+                        rank_wide = comparison.pivot_table(
+                            index=horse_keys, columns="model_version", values="model_rank", aggfunc="min"
+                        )
+                        prob_wide = comparison.pivot_table(
+                            index=horse_keys, columns="model_version", values="model_probability_top3", aggfunc="mean"
+                        )
+                        compare_table = rank_wide.copy()
+                        for version in model_versions:
+                            if version in rank_wide.columns:
+                                compare_table[f"{model_labels.get(version, version)} – rank"] = rank_wide[version]
+                            if version in prob_wide.columns:
+                                compare_table[f"{model_labels.get(version, version)} – topp 3"] = prob_wide[version].map(
+                                    lambda value: f"{value:.1%}" if pd.notna(value) else "—"
+                                )
+                        compare_table = compare_table.reset_index()
+                        compare_table = compare_table.rename(columns={"start_number": "Startnr", "horse_name": "Häst"})
+                        rank_columns = [c for c in compare_table.columns if c.endswith("– rank")]
+                        if rank_columns:
+                            compare_table = compare_table.sort_values(rank_columns[0], na_position="last")
+                        st.dataframe(compare_table, use_container_width=True, hide_index=True)
+                        st.caption("En låg ranksiffra är bättre. Modellerna är ännu under prospektiv utvärdering och ska inte tolkas som säkra spelrekommendationer.")
                         locked_at = model_view["locked_at_utc"].iloc[0] if "locked_at_utc" in model_view and not model_view.empty else None
                         if locked_at:
                             st.caption(f"Prognosen låstes: {locked_at} · Källa: {model_view['source_file'].iloc[0]}")
