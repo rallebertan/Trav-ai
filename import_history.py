@@ -1,4 +1,4 @@
-"""Import historical V75/V85 meetings. Resumable; does not place bets."""
+"""Import historical V64/V75/V85 meetings. Resumable; does not place bets."""
 from __future__ import annotations
 import argparse, json, sys, time
 from datetime import date, timedelta
@@ -16,10 +16,10 @@ def find_race_objects(payload):
             seen.add(str(rid)); found.append(obj)
     return found
 def main():
-    parser = argparse.ArgumentParser(description="Importera historiska V75/V85-data till Trav-AI")
+    parser = argparse.ArgumentParser(description="Importera historiska V64/V75/V85-data till Trav-AI")
     parser.add_argument("--start", default="2011-01-01")
     parser.add_argument("--end", default=date.today().isoformat())
-    parser.add_argument("--types", default="V75,V85")
+    parser.add_argument("--types", default="V64,V75,V85", help="Spelformer, t.ex. V64,V75,V85")
     parser.add_argument("--interval", type=float, default=1.2)
     parser.add_argument("--db", default="data/trav_ai.sqlite3")
     parser.add_argument("--retry", type=int, default=3)
