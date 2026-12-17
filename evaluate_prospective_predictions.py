@@ -131,7 +131,7 @@ def main():
             "race_date": race_date.date().isoformat() if pd.notna(race_date) else "",
             "race_id": str(race_id),
             "track": str(race["track"].iloc[0]) if "track" in race else "",
-            "race_number": str(race["race_number_prediction"].iloc[0]) if "race_number_prediction" in race and pd.notna(race["race_number_prediction"].iloc[0]) else (str(race["race_number"].iloc[0]) if "race_number" in race and pd.notna(race["race_number"].iloc[0]) else ""),
+            "race_number": str(race["race_number_prediction"].iloc[0]) if "race_number_prediction" in race and pd.notna(race["race_number_prediction"].iloc[0]) and str(race["race_number_prediction"].iloc[0]).strip() not in {"", "nan"} else (str(race["race_number_result"].iloc[0]) if "race_number_result" in race and pd.notna(race["race_number_result"].iloc[0]) else ""),
             "source_file": str(race["source_file"].iloc[0]),
             "model_version": str(race["model_version"].iloc[0]) if "model_version" in race else "unknown",
             "settled_starters": int(len(settled)),
