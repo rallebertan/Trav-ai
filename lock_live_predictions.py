@@ -239,17 +239,34 @@ def main():
 
     categorical = [col for col in CONTEXT if col in df.columns]
     features = numeric + rank_features
+    field_strength_cols = [
+        "current_field_strength",
+        "current_field_best_opponent",
+        "current_field_opponent_count",
+    ]
+    for col in field_strength_cols:
+        if col not in df.columns:
+            raise SystemExit(f"Saknar fältstyrkefeature: {col}")
+        train[col] = pd.to_numeric(train[col], errors="coerce")
+        live[col] = pd.to_numeric(live[col], errors="coerce")
+        if train[col].notna().sum() == 0 or live[col].notna().sum() == 0:
+            raise SystemExit(f"Fältstyrkefeature saknar värden i träning eller live: {col}")
+        if train[col].nunique(dropna=True) < 2:
+            raise SystemExit(f"Fältstyrkefeature saknar variation i träningsdata: {col}")
+
     variants = {
         "trainer_driver_context_plus_10_relative_ranks": [],
         "opponent_full_prospective": [
             "opponent_strength_last3", "opponent_strength_last5",
             "opponent_strength_trend", "opponent_strength_best_last5",
-            "opponent_history_races",
+            "opponent_history_races", "current_field_strength",
+            "current_field_best_opponent", "current_field_opponent_count",
         ],
         "opponent_last3_5_trend_prospective": [
             "opponent_strength_last3", "opponent_strength_last5",
             "opponent_strength_trend", "opponent_history_races",
         ],
+        "current_field_strength_prospective": field_strength_cols,
     }
     schedule = {item["race_id"]: item for item in races}
     outputs = []
@@ -356,7 +373,7 @@ def main():
         "prediction_races": int(output["race_id"].nunique()),
         "prediction_starts_per_model": int(len(output) // len(variants)),
         "features_by_model": training_features,
-        "note": "Prospective research test; three models scored on identical race cards. No odds or current race outcomes used as model inputs.",
+        "note": "Prospective research test; four models scored on identical race cards. The current-field-strength variant is experimental and separate from the existing models. No odds or current race outcomes used as model inputs.",
     }
     json_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Träningsperiod: {metadata['training_start']} till {metadata['training_end']}")
