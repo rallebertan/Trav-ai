@@ -132,6 +132,7 @@ def main():
             "track": str(race["track"].iloc[0]) if "track" in race else "",
             "race_number": str(race["race_number_prediction"].iloc[0]) if "race_number_prediction" in race else "",
             "source_file": str(race["source_file"].iloc[0]),
+            "model_version": str(race["model_version"].iloc[0]) if "model_version" in race else "unknown",
             "settled_starters": int(len(settled)),
             "top3_picks": int(len(top3)),
             "top3_hits": int(top3["is_top3"].sum()),
@@ -146,6 +147,28 @@ def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     merged.to_csv(OUTPUT_DIR / "prospective_runner_results.csv", index=False, encoding="utf-8-sig")
     races.to_csv(OUTPUT_DIR / "prospective_race_results.csv", index=False, encoding="utf-8-sig")
+
+    # Keep model versions separate: never let results from different locked
+    # model versions blur into one headline score.
+    version_rows = []
+    if not races.empty:
+        for version, group in races.groupby("model_version", dropna=False):
+            settled_group = group[group["winner_known"].eq(1)]
+            picks = int(settled_group["top3_picks"].sum()) if not settled_group.empty else 0
+            hits = int(settled_group["top3_hits"].sum()) if not settled_group.empty else 0
+            version_rows.append({
+                "model_version": str(version),
+                "prediction_files": ";".join(sorted(group["source_file"].astype(str).unique())),
+                "settled_races": int(len(settled_group)),
+                "settled_starters": int(group["settled_starters"].sum()),
+                "top3_picks": picks,
+                "top3_hits": hits,
+                "top3_precision": float(hits / picks) if picks else None,
+                "winner_in_top3": float(settled_group["winner_in_top3"].mean()) if not settled_group.empty else None,
+                "winner_top1": float(settled_group["winner_top1"].mean()) if not settled_group.empty else None,
+            })
+    version_summary = pd.DataFrame(version_rows)
+    version_summary.to_csv(OUTPUT_DIR / "prospective_model_version_summary.csv", index=False, encoding="utf-8-sig")
 
     settled_races = races[races["winner_known"].eq(1)]
     total_top3_picks = int(settled_races["top3_picks"].sum()) if not settled_races.empty else 0
@@ -185,6 +208,10 @@ def main():
     print("\nSparat: models/prospective_runner_results.csv")
     print("Sparat: models/prospective_race_results.csv")
     print("Sparat: models/prospective_evaluation_summary.json")
+    if not version_summary.empty:
+        print("\\n=== RESULTAT PER MODELLVERSION ===")
+        print(version_summary.to_string(index=False))
+    print("\\nSparat: models/prospective_model_version_summary.csv")
     print("ROI beräknas inte: förhandsodds har ännu inte sparats separat.")
 
 
