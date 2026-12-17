@@ -291,6 +291,46 @@ with t0:
                             hide_index=True,
                         )
                         st.caption("Stor rankspridning visar oenighet mellan modellerna och är en signal att granska hästen närmare – inte automatiskt en skräll eller spelrekommendation.")
+
+                        # Load the immutable consensus file created in the same
+                        # locking run as the individual model predictions.
+                        st.markdown("### Fryst konsensus – sparad vid prognoslåsning")
+                        source_name = str(model_view["source_file"].iloc[0]) if "source_file" in model_view and not model_view.empty else ""
+                        consensus_name = source_name.replace("prospective_predictions_", "prospective_consensus_predictions_", 1)
+                        consensus_path = Path("models") / consensus_name if consensus_name != source_name else None
+                        if consensus_path is not None and consensus_path.exists():
+                            try:
+                                frozen = pd.read_csv(consensus_path, dtype={"race_id": "string", "start_number": "string"})
+                                frozen_race = frozen[frozen["race_id"].astype(str).eq(str(selected_race_id))].copy()
+                                if frozen_race.empty:
+                                    st.warning("Den frysta konsensusfilen finns, men innehåller inte det valda loppet.")
+                                else:
+                                    frozen_race["model_rank"] = pd.to_numeric(frozen_race["model_rank"], errors="coerce")
+                                    frozen_race["model_probability_top3"] = pd.to_numeric(frozen_race["model_probability_top3"], errors="coerce")
+                                    frozen_race = frozen_race.sort_values(["model_rank", "start_number"])
+                                    frozen_race["Konsensusrank"] = frozen_race["model_rank"].round().astype("Int64")
+                                    frozen_race["Topp 3-sannolikhet"] = frozen_race["model_probability_top3"].map(
+                                        lambda value: f"{value:.1%}" if pd.notna(value) else "—"
+                                    )
+                                    frozen_cols = [c for c in ["Konsensusrank", "start_number", "horse_name", "driver_name", "trainer_name", "Topp 3-sannolikhet", "model_count"] if c in frozen_race]
+                                    frozen_display = frozen_race[frozen_cols].rename(columns={
+                                        "start_number": "Startnr", "horse_name": "Häst",
+                                        "driver_name": "Kusk", "trainer_name": "Tränare",
+                                        "model_count": "Antal modeller",
+                                    })
+                                    st.dataframe(frozen_display, use_container_width=True, hide_index=True)
+                                    st.caption(f"Fryst fil: {consensus_name} · Låst: {frozen_race['locked_at_utc'].iloc[0] if 'locked_at_utc' in frozen_race else 'okänd tid'}")
+                                    derived_top = set(consensus.head(3)["start_number"].astype(str)) if "start_number" in consensus else set()
+                                    frozen_top = set(frozen_race.head(3)["start_number"].astype(str))
+                                    if derived_top == frozen_top:
+                                        st.success("Kontroll: appens konsensus och den frysta filens topp 3 överensstämmer.")
+                                    else:
+                                        st.info("Skillnad upptäckt mellan appens beräknade topp 3 och den frysta filens topp 3. Båda visas separat; den frysta filen ändras inte.")
+                            except Exception as exc:
+                                st.error(f"Kunde inte läsa den frysta konsensusfilen: {exc}")
+                        else:
+                            st.warning("Ingen matchande fryst konsensusfil hittades för denna prognoskörning.")
+
                         st.caption("En låg ranksiffra är bättre. Modellerna är ännu under prospektiv utvärdering och ska inte tolkas som säkra spelrekommendationer.")
                         locked_at = model_view["locked_at_utc"].iloc[0] if "locked_at_utc" in model_view and not model_view.empty else None
                         if locked_at:
