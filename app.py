@@ -312,14 +312,56 @@ with t0:
                                     frozen_race["Topp 3-sannolikhet"] = frozen_race["model_probability_top3"].map(
                                         lambda value: f"{value:.1%}" if pd.notna(value) else "—"
                                     )
-                                    frozen_cols = [c for c in ["Konsensusrank", "start_number", "horse_name", "driver_name", "trainer_name", "Topp 3-sannolikhet", "model_count"] if c in frozen_race]
+                                    # Derive the model count from the three-model
+                                    # lock contract if older CSVs lack the field.
+                                    if "model_count" not in frozen_race.columns:
+                                        frozen_race["model_count"] = 3
+                                    frozen_race["Antal modeller"] = pd.to_numeric(
+                                        frozen_race["model_count"], errors="coerce"
+                                    ).fillna(3).astype(int).astype(str)
+                                    # Attach settled results only from the exact
+                                    # matching frozen consensus source file.
+                                    runner_results_path = Path("models/prospective_runner_results.csv")
+                                    if runner_results_path.exists():
+                                        result_rows = pd.read_csv(
+                                            runner_results_path,
+                                            dtype={"race_id": "string", "start_number": "string", "source_file": "string"},
+                                        )
+                                        if {"race_id", "start_number", "source_file"}.issubset(result_rows.columns):
+                                            result_rows = result_rows[
+                                                result_rows["race_id"].astype(str).eq(str(selected_race_id))
+                                                & result_rows["start_number"].astype(str).isin(frozen_race["start_number"].astype(str))
+                                                & result_rows["source_file"].astype(str).eq(consensus_name)
+                                            ].copy()
+                                            if not result_rows.empty:
+                                                result_rows = result_rows.drop_duplicates(["race_id", "start_number"])
+                                                result_cols = [c for c in ["race_id", "start_number", "finish_position", "result_status", "is_top3", "is_winner", "settled"] if c in result_rows.columns]
+                                                frozen_race = frozen_race.merge(
+                                                    result_rows[result_cols],
+                                                    on=["race_id", "start_number"],
+                                                    how="left",
+                                                )
+                                    if "finish_position" in frozen_race.columns:
+                                        frozen_race["Utfall"] = frozen_race.apply(
+                                            lambda row: (
+                                                "Vinnare" if bool(row.get("is_winner", False)) else
+                                                "Topp 3" if bool(row.get("is_top3", False)) else
+                                                f"Plats {int(row['finish_position'])}" if pd.notna(row.get("finish_position")) else
+                                                "Ej rättat" if not bool(row.get("settled", False)) else
+                                                str(row.get("result_status", "Okänt"))
+                                            ),
+                                            axis=1,
+                                        )
+                                    frozen_cols = [c for c in ["Konsensusrank", "start_number", "horse_name", "driver_name", "trainer_name", "Topp 3-sannolikhet", "Antal modeller", "finish_position", "Utfall"] if c in frozen_race]
                                     frozen_display = frozen_race[frozen_cols].rename(columns={
                                         "start_number": "Startnr", "horse_name": "Häst",
                                         "driver_name": "Kusk", "trainer_name": "Tränare",
-                                        "model_count": "Antal modeller",
+                                        "finish_position": "Placering",
                                     })
                                     st.dataframe(frozen_display, use_container_width=True, hide_index=True)
                                     st.caption(f"Fryst fil: {consensus_name} · Låst: {frozen_race['locked_at_utc'].iloc[0] if 'locked_at_utc' in frozen_race else 'okänd tid'}")
+                                    if "Utfall" not in frozen_display.columns:
+                                        st.info("Faktiskt utfall visas här när resultaten har importerats och rättats mot den frysta prognosfilen. Kör import_all_races.py --refresh-existing och därefter evaluate_prospective_predictions.py --date YYYY-MM-DD.")
                                     derived_top = set(consensus.head(3)["start_number"].astype(str)) if "start_number" in consensus else set()
                                     frozen_top = set(frozen_race.head(3)["start_number"].astype(str))
                                     if derived_top == frozen_top:
