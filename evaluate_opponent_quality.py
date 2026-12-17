@@ -174,11 +174,17 @@ def main():
     raw = pd.read_csv(DATA_PATH, dtype={"race_id": "string", "start_number": "string"})
     raw["race_date"] = pd.to_datetime(raw["race_date"], errors="coerce")
     raw = add_opponent_features(raw)
+    field_feature_names = [
+        "current_field_strength",
+        "current_field_best_opponent",
+        "current_field_opponent_count",
+    ]
+    extra_features = [c for c in field_feature_names if c in raw.columns]
     df = df.merge(
-        raw[["race_id", "start_number", *OPPONENT_FEATURES]],
+        raw[["race_id", "start_number", *OPPONENT_FEATURES, *extra_features]],
         on=["race_id", "start_number"], how="left", validate="one_to_one"
     )
-    for col in OPPONENT_FEATURES:
+    for col in [*OPPONENT_FEATURES, *extra_features]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
     base_numeric = groups["trainer"] + groups["driver"]
