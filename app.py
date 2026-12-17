@@ -118,7 +118,14 @@ with t4:
                         if not comparison.empty and {"variant", "top3_precision", "winner_in_top3", "winner_top1"}.issubset(comparison.columns):
                             labels = {
                                 "baseline": "Basmodell",
+                                "opponent_last3_only": "Motståndare – senaste 3",
+                                "opponent_last5_only": "Motståndare – senaste 5",
+                                "opponent_trend_only": "Motståndare – trend",
+                                "opponent_best_only": "Motståndare – bästa motstånd",
+                                "opponent_history_only": "Motståndare – historikmängd",
                                 "opponent_last3_5": "Motståndare – senaste 3/5",
+                                "opponent_last3_5_trend": "Motståndare – 3/5 + trend",
+                                "opponent_last3_5_best": "Motståndare – 3/5 + bästa",
                                 "opponent_full": "Motståndare – full",
                             }
                             comparison["Modell"] = comparison["variant"].map(labels).fillna(comparison["variant"])
@@ -148,7 +155,7 @@ with t4:
                             }).fillna(chart_data["Mätvärde"])
                             chart_data["Andel (%)"] = pd.to_numeric(chart_data["Andel"], errors="coerce") * 100
                             chart = alt.Chart(chart_data).mark_bar().encode(
-                                x=alt.X("Modell:N", title=None, sort=["Basmodell", "Motståndare – senaste 3/5", "Motståndare – full"]),
+                                x=alt.X("Modell:N", title=None, sort=display_comparison["Modell"].tolist()),
                                 xOffset=alt.XOffset("Mätvärde:N", sort=["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"]),
                                 y=alt.Y("Andel (%):Q", title="Andel (%)", scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(values=[0, 20, 40, 60, 80, 100])),
                                 color=alt.Color("Mätvärde:N", title="Mätvärde", sort=["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"]),
