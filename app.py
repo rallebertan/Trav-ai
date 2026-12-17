@@ -64,6 +64,46 @@ all_predictions["model_rank"] = pd.to_numeric(all_predictions["model_rank"], err
 all_predictions["model_probability_top3"] = pd.to_numeric(all_predictions["model_probability_top3"], errors="coerce")
 
 dates = sorted(all_predictions["race_date"].dropna().unique(), reverse=True)
+
+# Overview of the latest prediction date across all tracks and races.
+overview_date = dates[0]
+overview_day = all_predictions[all_predictions["race_date"].eq(overview_date)].copy()
+st.subheader("Dagens samlade tips")
+st.caption("AI:ns tre högst rankade hästar i varje lopp. Välj ett lopp längre ned för full ranking och hästanalys.")
+
+overview_rows = []
+for (overview_track, overview_race_id), group in overview_day.groupby(["track", "race_id"], sort=False):
+    overview_source = str(group["source_file"].iloc[0])
+    consensus_name = overview_source.replace("prospective_predictions_", "prospective_consensus_predictions_", 1)
+    consensus_path = Path("models") / consensus_name
+    if not consensus_path.exists():
+        continue
+    try:
+        consensus_rows = pd.read_csv(consensus_path, dtype={"race_id": "string", "start_number": "string"})
+        consensus_rows = consensus_rows[consensus_rows["race_id"].astype(str).eq(str(overview_race_id))].copy()
+        if consensus_rows.empty:
+            continue
+        consensus_rows["model_rank"] = pd.to_numeric(consensus_rows["model_rank"], errors="coerce")
+        consensus_rows = consensus_rows.sort_values("model_rank").head(3)
+        picks = []
+        for _, pick in consensus_rows.iterrows():
+            picks.append("{} (nr {})".format(pick.get("horse_name", "Okänd häst"), pick.get("start_number", "—")))
+        overview_rows.append({
+            "Bana": overview_track,
+            "Lopp": "Lopp {}".format(group["race_number"].iloc[0]),
+            "AI:ns topp 3": " · ".join(picks),
+        })
+    except Exception:
+        continue
+
+if overview_rows:
+    overview_table = pd.DataFrame(overview_rows)
+    overview_table["_race_order"] = pd.to_numeric(overview_table["Lopp"].str.replace("Lopp ", "", regex=False), errors="coerce")
+    overview_table = overview_table.sort_values(["Bana", "_race_order"]).drop(columns=["_race_order"])
+    st.dataframe(overview_table, use_container_width=True, hide_index=True)
+else:
+    st.info("Ingen separat konsensusöversikt hittades för prognosdatumet ännu.")
+
 chosen_date = st.selectbox("Tävlingsdatum", dates, index=0, format_func=lambda d: d.strftime("%A %d %B %Y"))
 day = all_predictions[all_predictions["race_date"].eq(chosen_date)].copy()
 tracks = sorted(day["track"].dropna().astype(str).unique())
@@ -163,6 +203,7 @@ if horse_options:
             "trainer_driver_context_plus_10_relative_ranks": "Kusk- och tränarmodellen",
             "opponent_full_prospective": "Motståndarmodellen",
             "opponent_last3_5_trend_prospective": "Form- och trendmodellen",
+            "current_field_strength_prospective": "Fältstyrkemodellen",
         }
         individual["model_label"] = individual["model_version"].map(
             lambda value: model_names.get(str(value), str(value))
@@ -180,7 +221,7 @@ if horse_options:
         individual_display["Modellrank"] = individual_display["Modellrank"].map(
             lambda value: f"{value:.1f}" if pd.notna(value) else "—"
         )
-        st.caption("Så här bedömde de tre separata modellerna hästen:")
+        st.caption("Så här bedömde de separata modellerna hästen:")
         st.dataframe(individual_display, use_container_width=True, hide_index=True)
         valid_ranks = individual["model_rank"].dropna()
         valid_probabilities = individual["model_probability_top3"].dropna()
