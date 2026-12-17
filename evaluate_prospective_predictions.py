@@ -19,6 +19,7 @@ import argparse
 import glob
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
