@@ -2,6 +2,7 @@ from datetime import date
 from pathlib import Path
 import pandas as pd
 import streamlit as st
+import altair as alt
 from trav_ai.atg import AtgClient, find_games, find_race_ids
 from trav_ai.storage import connect, save_snapshot, save_meeting, save_race
 
@@ -128,20 +129,77 @@ with t4:
                                 "top3_precision": "Topp 3-träff", "winner_in_top3": "Vinnare i topp 3",
                                 "winner_top1": "Vinnare rankad etta",
                             })
+                            metric_display_cols = ["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"]
+                            for col in metric_display_cols:
+                                if col in display_comparison:
+                                    display_comparison[col] = pd.to_numeric(display_comparison[col], errors="coerce")
                             st.dataframe(display_comparison.style.format({
-                                c: "{:.1%}" for c in ["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"] if c in display_comparison
+                                c: "{:.1%}" for c in metric_display_cols if c in display_comparison
                             }), use_container_width=True, hide_index=True)
-                            chart_frame = comparison.set_index("Modell")[metric_cols].rename(columns={
-                                "top3_precision": "Topp 3-träff", "winner_in_top3": "Vinnare i topp 3",
+
+                            st.markdown("#### Jämförelse per mätvärde")
+                            chart_data = comparison[["Modell"] + metric_cols].melt(
+                                id_vars="Modell", var_name="Mätvärde", value_name="Andel"
+                            )
+                            chart_data["Mätvärde"] = chart_data["Mätvärde"].map({
+                                "top3_precision": "Topp 3-träff",
+                                "winner_in_top3": "Vinnare i topp 3",
                                 "winner_top1": "Vinnare rankad etta",
-                            }) * 100
-                            st.bar_chart(chart_frame)
+                            }).fillna(chart_data["Mätvärde"])
+                            chart_data["Andel (%)"] = pd.to_numeric(chart_data["Andel"], errors="coerce") * 100
+                            chart = alt.Chart(chart_data).mark_bar().encode(
+                                x=alt.X("Modell:N", title=None, sort=["Basmodell", "Motståndare – senaste 3/5", "Motståndare – full"]),
+                                xOffset=alt.XOffset("Mätvärde:N", sort=["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"]),
+                                y=alt.Y("Andel (%):Q", title="Andel (%)", scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(values=[0, 20, 40, 60, 80, 100])),
+                                color=alt.Color("Mätvärde:N", title="Mätvärde", sort=["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"]),
+                                tooltip=["Modell:N", "Mätvärde:N", alt.Tooltip("Andel (%):Q", format=".1f")],
+                            ).properties(height=360)
+                            st.altair_chart(chart, use_container_width=True)
+
+                            st.markdown("#### Bästa modell per mätvärde")
+                            best_rows = []
+                            for metric, label in [
+                                ("top3_precision", "Topp 3-träff"),
+                                ("winner_in_top3", "Vinnare i topp 3"),
+                                ("winner_top1", "Vinnare rankad etta"),
+                            ]:
+                                if metric in comparison and comparison[metric].notna().any():
+                                    best_idx = comparison[metric].astype(float).idxmax()
+                                    best_rows.append({"Mätvärde": label, "Bästa modell": comparison.loc[best_idx, "Modell"], "Resultat": f"{comparison.loc[best_idx, metric]:.1%}"})
+                            if best_rows:
+                                st.dataframe(pd.DataFrame(best_rows), use_container_width=True, hide_index=True)
                         if paired_path.exists():
                             paired = pd.read_csv(paired_path)
                             if not paired.empty:
                                 st.markdown("#### Skillnad mot basmodellen – parat 95 % konfidensintervall")
-                                st.dataframe(paired, use_container_width=True, hide_index=True)
-                                st.caption("Ett intervall som omfattar noll ger inget tydligt stöd för att varianten är bättre eller sämre.")
+                                metric_labels = {
+                                    "top3_precision": "Topp 3-träff",
+                                    "winner_in_top3": "Vinnare i topp 3",
+                                    "winner_top1": "Vinnare rankad etta",
+                                }
+                                paired_display = paired.copy()
+                                paired_display["Modell"] = paired_display["variant"].map(labels).fillna(paired_display["variant"])
+                                paired_display["Mätvärde"] = paired_display["metric"].map(metric_labels).fillna(paired_display["metric"])
+                                for col in ["mean_delta", "ci_2_5", "ci_97_5"]:
+                                    paired_display[col] = pd.to_numeric(paired_display[col], errors="coerce") * 100
+                                paired_display["Statistiskt stöd"] = paired_display.apply(
+                                    lambda row: "Ja – positiv förbättring" if row["ci_2_5"] > 0 else ("Ja – negativ förändring" if row["ci_97_5"] < 0 else "Inte säkerställd"),
+                                    axis=1,
+                                )
+                                paired_display = paired_display.rename(columns={
+                                    "mean_delta": "Förändring (procentenheter)",
+                                    "ci_2_5": "95 % KI nedre",
+                                    "ci_97_5": "95 % KI övre",
+                                })
+                                st.dataframe(
+                                    paired_display[["Modell", "Mätvärde", "Förändring (procentenheter)", "95 % KI nedre", "95 % KI övre", "Statistiskt stöd"]].style.format({
+                                        "Förändring (procentenheter)": "{:+.2f}",
+                                        "95 % KI nedre": "{:+.2f}",
+                                        "95 % KI övre": "{:+.2f}",
+                                    }),
+                                    use_container_width=True, hide_index=True
+                                )
+                                st.caption("Intervall som inte omfattar noll ger statistiskt stöd för en förändring. Resultaten gäller det historiska testurvalet.")
                         if race_compare_path.exists():
                             race_comp = pd.read_csv(race_compare_path)
                             if not race_comp.empty:
