@@ -145,6 +145,26 @@ def main():
 
     races = pd.DataFrame(race_rows)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    evaluated_at = datetime.now(timezone.utc).isoformat()
+    if not races.empty:
+        races["evaluated_at_utc"] = evaluated_at
+
+    # Durable local history: one row per locked prediction file + race.
+    # Re-running updates the same race row instead of duplicating it.
+    history_path = OUTPUT_DIR / "prospective_history.csv"
+    if history_path.exists():
+        history = pd.read_csv(history_path, dtype={"race_id": "string", "source_file": "string"})
+        if not races.empty:
+            history = pd.concat([history, races], ignore_index=True, sort=False)
+        if not history.empty:
+            history = history.drop_duplicates(
+                subset=["model_version", "source_file", "race_id"], keep="last"
+            )
+    else:
+        history = races.copy()
+    if not history.empty:
+        history = history.sort_values(["race_date", "model_version", "track", "race_id"])
+        history.to_csv(history_path, index=False, encoding="utf-8-sig")
     merged.to_csv(OUTPUT_DIR / "prospective_runner_results.csv", index=False, encoding="utf-8-sig")
     races.to_csv(OUTPUT_DIR / "prospective_race_results.csv", index=False, encoding="utf-8-sig")
 
@@ -207,6 +227,7 @@ def main():
         print(races.to_string(index=False))
     print("\nSparat: models/prospective_runner_results.csv")
     print("Sparat: models/prospective_race_results.csv")
+    print("Sparat historik: models/prospective_history.csv")
     print("Sparat: models/prospective_evaluation_summary.json")
     if not version_summary.empty:
         print("\n=== RESULTAT PER MODELLVERSION ===")
