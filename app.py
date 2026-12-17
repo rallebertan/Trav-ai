@@ -290,6 +290,114 @@ with t4:
                                     })
                                 st.markdown("#### Hur överens är modellerna?")
                                 st.dataframe(pd.DataFrame(agreement_rows).style.format({"Överlapp": "{:.0%}"}), use_container_width=True, hide_index=True)
+
+                                st.markdown("#### Automatisk analys: vilka hästar flyttas?")
+                                base_ranks = runner_comp[runner_comp["model_variant"].eq("baseline")][
+                                    ["race_key", horse_key, "horse_name", "current_finish_position", "model_rank", "is_winner", "is_actual_top3"]
+                                ].rename(columns={"model_rank": "rank_baseline"})
+                                full_ranks = runner_comp[runner_comp["model_variant"].eq("opponent_full")][
+                                    ["race_key", horse_key, "model_rank", "prediction"]
+                                ].rename(columns={"model_rank": "rank_full", "prediction": "score_full"})
+                                shifts = base_ranks.merge(full_ranks, on=["race_key", horse_key], how="inner")
+                                shifts["rank_change"] = shifts["rank_baseline"] - shifts["rank_full"]
+                                shifts["horse_result"] = pd.to_numeric(shifts["current_finish_position"], errors="coerce")
+                                if not shifts.empty:
+                                    up = int((shifts["rank_change"] > 0).sum())
+                                    down = int((shifts["rank_change"] < 0).sum())
+                                    same = int((shifts["rank_change"] == 0).sum())
+                                    h1, h2, h3 = st.columns(3)
+                                    h1.metric("Hästar flyttade upp", up)
+                                    h2.metric("Hästar flyttade ned", down)
+                                    h3.metric("Oförändrad ranking", same)
+                                    st.caption("Rankförändring = basmodellens placering minus motståndarmodellens placering. Positivt värde betyder att motståndarmodellen rankar hästen högre.")
+                                    focus = shifts[
+                                        (shifts["rank_change"] != 0) &
+                                        (shifts["is_winner"].astype(bool) | shifts["is_actual_top3"].astype(bool))
+                                    ].copy()
+                                    focus["Utfall"] = focus["horse_result"].map(
+                                        lambda x: "Vinnare" if x == 1 else ("Topp 3" if x in (2, 3) else "Övrig")
+                                    )
+                                    focus["Rankförändring"] = focus["rank_change"].map(
+                                        lambda x: f"+{int(x)}" if x > 0 else str(int(x))
+                                    )
+                                    st.markdown("**Rankningsändringar för hästar som faktiskt nådde topp 3**")
+                                    st.dataframe(
+                                        focus.sort_values(["horse_result", "rank_change"], ascending=[True, False])[
+                                            ["race_key", "horse_name", "Utfall", "rank_baseline", "rank_full", "Rankförändring"]
+                                        ].head(100),
+                                        use_container_width=True, hide_index=True
+                                    )
+                                    st.markdown("**Största positiva och negativa rankningsändringar**")
+                                    extremes = pd.concat([shifts.nlargest(15, "rank_change"), shifts.nsmallest(15, "rank_change")]).drop_duplicates(
+                                        subset=["race_key", horse_key]
+                                    )
+                                    extremes["Utfall"] = extremes["horse_result"].map(
+                                        lambda x: "Vinnare" if x == 1 else ("Topp 3" if x in (2, 3) else (f"{int(x)}" if pd.notna(x) else "Okänt"))
+                                    )
+                                    st.dataframe(
+                                        extremes[["race_key", "horse_name", "Utfall", "rank_baseline", "rank_full", "rank_change"]].rename(
+                                            columns={"rank_baseline": "Rank basmodell", "rank_full": "Rank motståndare", "rank_change": "Flytt upp (+) / ned (-)"}
+                                        ),
+                                        use_container_width=True, hide_index=True
+                                    )
+
+                                st.markdown("#### I vilka lopp förbättras träffarna?")
+                                if race_compare_path.exists():
+                                    race_all = pd.read_csv(race_compare_path)
+                                    race_wide = race_all.pivot_table(
+                                        index="race_key", columns="model_variant",
+                                        values=["top3_hits", "winner_model_rank"], aggfunc="first"
+                                    )
+                                    if ("top3_hits", "baseline") in race_wide.columns and ("top3_hits", "opponent_full") in race_wide.columns:
+                                        race_delta = pd.DataFrame(index=race_wide.index)
+                                        race_delta["Förändring topp 3-träffar"] = race_wide[("top3_hits", "opponent_full")] - race_wide[("top3_hits", "baseline")]
+                                        race_delta["Vinnarens rank bas"] = race_wide[("winner_model_rank", "baseline")]
+                                        race_delta["Vinnarens rank motståndare"] = race_wide[("winner_model_rank", "opponent_full")]
+                                        race_delta["Vinnarens rankförändring"] = race_delta["Vinnarens rank bas"] - race_delta["Vinnarens rank motståndare"]
+                                        race_delta["Utveckling"] = race_delta["Förändring topp 3-träffar"].map(
+                                            lambda x: "Förbättrat" if x > 0 else ("Försämrat" if x < 0 else "Oförändrat")
+                                        )
+                                        c1, c2, c3 = st.columns(3)
+                                        c1.metric("Lopp förbättrade", int((race_delta["Förändring topp 3-träffar"] > 0).sum()))
+                                        c2.metric("Lopp oförändrade", int((race_delta["Förändring topp 3-träffar"] == 0).sum()))
+                                        c3.metric("Lopp försämrade", int((race_delta["Förändring topp 3-träffar"] < 0).sum()))
+                                        race_view = race_delta.reset_index().sort_values(
+                                            ["Förändring topp 3-träffar", "Vinnarens rankförändring"],
+                                            ascending=[False, False]
+                                        )
+                                        st.dataframe(race_view.head(30), use_container_width=True, hide_index=True)
+
+                                    context_cols = [c for c in ["distance", "start_method", "race_type", "track"] if c in race_all.columns]
+                                    if context_cols:
+                                        st.markdown("#### Mönster per distans, startmetod och bana")
+                                        full_context = race_all[race_all["model_variant"].eq("opponent_full")]
+                                        base_context = race_all[race_all["model_variant"].eq("baseline")]
+                                        context = full_context.merge(
+                                            base_context[["race_key", "top3_hits", "winner_in_top3", "winner_top1"]],
+                                            on="race_key", suffixes=("_full", "_base")
+                                        )
+                                        context["Förändring topp 3-träffar"] = context["top3_hits_full"] - context["top3_hits_base"]
+                                        for col in context_cols:
+                                            if context[col].notna().sum() > 0 and context[col].nunique(dropna=True) > 1:
+                                                grouped = context.groupby(col, dropna=False).agg(
+                                                    Lopp=("race_key", "count"),
+                                                    Basmodellens_topp3=("top3_hits_base", "mean"),
+                                                    Motståndarmodellens_topp3=("top3_hits_full", "mean"),
+                                                    Förändrade_träffar=("Förändring topp 3-träffar", "sum"),
+                                                    Vinnare_i_topp3=("winner_in_top3_full", "mean"),
+                                                ).reset_index()
+                                                grouped = grouped.rename(columns={
+                                                    col: "Kategori",
+                                                    "Basmodellens_topp3": "Basmodell snittträffar",
+                                                    "Motståndarmodellens_topp3": "Motståndarmodell snittträffar",
+                                                    "Förändrade_träffar": "Nettoförändring träffar",
+                                                    "Vinnare_i_topp3": "Vinnare i topp 3 (%)",
+                                                })
+                                                grouped["Vinnare i topp 3 (%)"] *= 100
+                                                st.markdown(f"**Efter {col.replace('_', ' ')}**")
+                                                st.dataframe(grouped.round(2), use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("Kör om python evaluate_opponent_quality.py efter uppdateringen för att få distans- och startmetodsanalys.")
                     st.markdown("### Loppanalys – låsta förhandsprognoser")
                     runner_path = Path("models/prospective_runner_results.csv")
                     if runner_path.exists():
