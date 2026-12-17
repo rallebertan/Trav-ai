@@ -185,8 +185,25 @@ def main():
         "current_field_opponent_count",
     ]
     extra_features = [c for c in field_feature_names if c in raw.columns]
+    if set(extra_features) != set(field_feature_names):
+        raise SystemExit(
+            "Läckage-/featurekontroll misslyckades: saknar fältstyrkefaktorer "
+            + ", ".join(sorted(set(field_feature_names) - set(extra_features)))
+        )
+    # Audit: the field-strength values must be present, finite and variable.
+    # Their construction uses only each opponent's pre-race history.
+    for col in field_feature_names:
+        raw[col] = pd.to_numeric(raw[col], errors="coerce")
+        finite = raw[col].replace([np.inf, -np.inf], np.nan).dropna()
+        if finite.empty or finite.nunique() < 2:
+            raise SystemExit(f"Läckage-/featurekontroll misslyckades: {col} saknar variation.")
+    print("Fältstyrke-audit:")
+    for col in field_feature_names:
+        vals = raw[col].replace([np.inf, -np.inf], np.nan).dropna()
+        print(f"  {col}: {len(vals):,} värden | {vals.nunique():,} unika | medel {vals.mean():.4f}")
+
     # The source loaded by load_data may already contain stale columns with
-    # these names. Drop them before merging the freshly recomputed values so
+    # these names. Drop them before merging freshly recomputed values so
     # pandas cannot suffix them as _x/_y and silently exclude them below.
     df = df.drop(columns=[c for c in [*OPPONENT_FEATURES, *extra_features] if c in df.columns])
     df = df.merge(
@@ -195,6 +212,9 @@ def main():
     )
     for col in [*OPPONENT_FEATURES, *extra_features]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    missing_field = [c for c in field_feature_names if c not in df.columns or df[c].notna().sum() == 0]
+    if missing_field:
+        raise SystemExit("Fältstyrkefaktorer nådde inte träningsdata: " + ", ".join(missing_field))
 
     base_numeric = groups["trainer"] + groups["driver"]
     context = [c for c in CONTEXT if c in df.columns]
