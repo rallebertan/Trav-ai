@@ -281,6 +281,30 @@ def main():
             "track", "race_number", "start_number", "horse_name", "driver_name",
             "trainer_name", "model_probability_top3", "model_rank", "model_version",
         ]
+        # Persist an auditable, leak-safe explanation snapshot with every
+        # prediction. These features were built using strictly earlier dates.
+        explanation_candidates = [
+            "prior_starts", "prior_wins", "prior_top3", "prior_win_rate",
+            "prior_top3_rate", "days_since_last_start", "last5_prior_places",
+            "last3_avg_finish", "last5_avg_finish", "last3_top3_rate",
+            "last5_top3_rate", "recent_form_trend", "last5_gallop_rate",
+            "last10_gallop_rate", "prior_90d_starts", "prior_90d_win_rate",
+            "prior_90d_top3_rate", "prior_365d_starts", "prior_365d_win_rate",
+            "prior_365d_top3_rate",
+            "driver_prior_starts", "driver_prior_win_rate", "driver_prior_top3_rate",
+            "driver_prior_90d_starts", "driver_prior_90d_win_rate",
+            "driver_prior_90d_top3_rate", "driver_prior_365d_starts",
+            "driver_prior_365d_win_rate", "driver_prior_365d_top3_rate",
+            "trainer_prior_starts", "trainer_prior_win_rate", "trainer_prior_top3_rate",
+            "trainer_prior_90d_starts", "trainer_prior_90d_win_rate",
+            "trainer_prior_90d_top3_rate", "trainer_prior_365d_starts",
+            "trainer_prior_365d_win_rate", "trainer_prior_365d_top3_rate",
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_strength_trend", "opponent_strength_best_last5",
+            "opponent_history_races",
+        ]
+        explanation_cols = [col for col in explanation_candidates if col in scored.columns]
+        output_cols.extend(explanation_cols)
         for col in output_cols:
             if col not in scored.columns:
                 scored[col] = ""
