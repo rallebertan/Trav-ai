@@ -230,6 +230,67 @@ with t0:
                         compare_table = compare_table.rename(columns={"start_number": "Startnr", "horse_name": "Häst"})
                         compare_table = compare_table.sort_values("Medelrank", na_position="last").drop(columns=["Medelrank"])
                         st.dataframe(compare_table, use_container_width=True, hide_index=True)
+
+                        st.markdown("### Konsensusranking")
+                        st.caption("Sammanvägning av modellernas rankingar. Konsensus är ett analysmått, inte en separat tränad modell.")
+                        consensus = pd.DataFrame(index=rank_wide.index)
+                        consensus["Genomsnittsrank"] = rank_wide.mean(axis=1)
+                        consensus["Modeller med i topp 3"] = rank_wide.le(3).sum(axis=1)
+                        consensus["Modeller med i topp 5"] = rank_wide.le(5).sum(axis=1)
+                        consensus["Modeller med ranking"] = rank_wide.notna().sum(axis=1)
+                        consensus = consensus.reset_index()
+                        consensus = consensus.sort_values(
+                            ["Genomsnittsrank", "Modeller med i topp 3", "Modeller med i topp 5"],
+                            ascending=[True, False, False],
+                            na_position="last",
+                        )
+                        consensus["Konsensusrank"] = range(1, len(consensus) + 1)
+                        consensus["Topp 3-konsensus"] = consensus["Modeller med i topp 3"].astype(str) + "/" + consensus["Modeller med ranking"].astype(str)
+                        consensus["Topp 5-konsensus"] = consensus["Modeller med i topp 5"].astype(str) + "/" + consensus["Modeller med ranking"].astype(str)
+                        consensus["Genomsnittsrank"] = consensus["Genomsnittsrank"].map(lambda value: f"{value:.2f}" if pd.notna(value) else "—")
+                        consensus_display = consensus.rename(columns={
+                            "start_number": "Startnr",
+                            "horse_name": "Häst",
+                            "Genomsnittsrank": "Snittrank",
+                        })
+                        st.dataframe(
+                            consensus_display[["Konsensusrank", "Startnr", "Häst", "Snittrank", "Topp 3-konsensus", "Topp 5-konsensus"]],
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+
+                        st.markdown("#### Gemensam topp 3")
+                        st.caption("De tre hästar som har bäst genomsnittlig ranking mellan de tillgängliga modellerna.")
+                        top_consensus = consensus.head(3).copy()
+                        top_consensus_display = top_consensus.rename(columns={
+                            "start_number": "Startnr",
+                            "horse_name": "Häst",
+                            "Genomsnittsrank": "Snittrank",
+                        })
+                        st.dataframe(
+                            top_consensus_display[["Konsensusrank", "Startnr", "Häst", "Snittrank", "Topp 3-konsensus"]],
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+
+                        st.markdown("#### Modellerna är oense")
+                        disagreement = consensus.copy()
+                        disagreement["Rankspridning"] = rank_wide.max(axis=1).values - rank_wide.min(axis=1).values
+                        disagreement = disagreement.sort_values(
+                            ["Rankspridning", "Genomsnittsrank"],
+                            ascending=[False, True],
+                        ).head(5)
+                        disagreement_display = disagreement.rename(columns={
+                            "start_number": "Startnr",
+                            "horse_name": "Häst",
+                            "Genomsnittsrank": "Snittrank",
+                        })
+                        st.dataframe(
+                            disagreement_display[["Startnr", "Häst", "Rankspridning", "Topp 3-konsensus", "Topp 5-konsensus"]],
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+                        st.caption("Stor rankspridning visar oenighet mellan modellerna och är en signal att granska hästen närmare – inte automatiskt en skräll eller spelrekommendation.")
                         st.caption("En låg ranksiffra är bättre. Modellerna är ännu under prospektiv utvärdering och ska inte tolkas som säkra spelrekommendationer.")
                         locked_at = model_view["locked_at_utc"].iloc[0] if "locked_at_utc" in model_view and not model_view.empty else None
                         if locked_at:
