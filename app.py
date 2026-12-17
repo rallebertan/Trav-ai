@@ -6,9 +6,71 @@ import altair as alt
 from trav_ai.atg import AtgClient, find_games, find_race_ids
 from trav_ai.storage import connect, save_snapshot, save_meeting, save_race
 
-st.set_page_config(page_title="Trav-AI | Research", page_icon="🏇", layout="wide")
-st.title("🏇 Trav-AI — Research & historik")
-st.caption("Automatiserad datainsamling och statistisk uppföljning. Ingen spelrad, kupong eller spelinlämning skapas.")
+st.set_page_config(
+    page_title="Trav-AI",
+    page_icon="🏇",
+    layout="centered",
+    initial_sidebar_state="collapsed",
+)
+
+# Mobile-first presentation: compact spacing, readable cards, horizontally
+# scrollable navigation tabs, and controls that fit narrow screens.
+st.markdown("""
+<style>
+    .block-container {
+        max-width: 1180px;
+        padding-top: 1.1rem;
+        padding-bottom: 4rem;
+        padding-left: clamp(0.8rem, 3vw, 2rem);
+        padding-right: clamp(0.8rem, 3vw, 2rem);
+    }
+    [data-testid="stMetric"] {
+        background: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, .18);
+        border-radius: 12px;
+        padding: .8rem;
+    }
+    [data-testid="stTabs"] [role="tablist"] {
+        gap: .35rem;
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        scrollbar-width: thin;
+    }
+    [data-testid="stTabs"] button[role="tab"] {
+        white-space: nowrap;
+        min-width: max-content;
+        padding-left: .85rem;
+        padding-right: .85rem;
+    }
+    [data-testid="stDataFrame"], [data-testid="stTable"] {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+    @media (max-width: 640px) {
+        .block-container {
+            padding-top: .6rem;
+            padding-left: .65rem;
+            padding-right: .65rem;
+        }
+        h1 { font-size: 1.65rem !important; }
+        h2 { font-size: 1.3rem !important; }
+        [data-testid="stMetric"] { padding: .55rem; }
+        [data-testid="stMetricValue"] { font-size: 1.35rem; }
+        [data-testid="stHorizontalBlock"] {
+            gap: .45rem;
+        }
+        [data-testid="stSidebar"] {
+            min-width: min(86vw, 340px);
+        }
+        .stButton button, .stDownloadButton button {
+            min-height: 2.8rem;
+        }
+    }
+</style>
+""", unsafe_allow_html=True)
+
+st.title("🏇 Trav-AI")
+st.caption("Din personliga travanalys – mobilanpassad översikt och historik.")
 conn = connect(); client = AtgClient()
 with st.sidebar:
     st.header("Datainsamling")
