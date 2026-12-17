@@ -158,9 +158,53 @@ with t4:
                                 one_runner_race = runner_comp[runner_comp["race_key"].astype(str).eq(chosen_runner_key)].copy()
                                 variant_order = ["baseline", "opponent_last3_5", "opponent_full"]
                                 one_runner_race["model_variant"] = pd.Categorical(one_runner_race["model_variant"], categories=variant_order, ordered=True)
-                                one_runner_race = one_runner_race.sort_values(["model_variant", "model_rank"])
-                                show_cols = [c for c in ["model_variant", "model_rank", "horse_name", "start_number", "driver_name", "current_finish_position", "prediction", "is_winner", "top3_pick"] if c in one_runner_race]
-                                st.dataframe(one_runner_race[show_cols], use_container_width=True, hide_index=True)
+                                one_runner_race["model_rank"] = pd.to_numeric(one_runner_race["model_rank"], errors="coerce")
+                                horse_key = "start_number" if "start_number" in one_runner_race else "horse_name"
+                                rank_wide = one_runner_race.pivot_table(
+                                    index=[horse_key, "horse_name", "current_finish_position"],
+                                    columns="model_variant", values="model_rank", aggfunc="first"
+                                ).reset_index()
+                                rank_wide.columns.name = None
+                                rank_names = {
+                                    "baseline": "Rank basmodell",
+                                    "opponent_last3_5": "Rank motst 3/5",
+                                    "opponent_full": "Rank motst full",
+                                }
+                                rank_wide = rank_wide.rename(columns=rank_names)
+                                rank_cols = [c for c in rank_names.values() if c in rank_wide]
+                                if "Rank basmodell" in rank_wide and "Rank motst full" in rank_wide:
+                                    rank_wide["Förändring full mot bas"] = rank_wide["Rank basmodell"] - rank_wide["Rank motst full"]
+                                    rank_wide["Förändring full mot bas"] = rank_wide["Förändring full mot bas"].apply(
+                                        lambda x: f"+{int(x)} placeringar" if pd.notna(x) and x > 0 else (f"{int(x)} placeringar" if pd.notna(x) else "—")
+                                    )
+                                    improved = int((rank_wide["Rank motst full"] < rank_wide["Rank basmodell"]).sum())
+                                    worsened = int((rank_wide["Rank motst full"] > rank_wide["Rank basmodell"]).sum())
+                                    unchanged = int((rank_wide["Rank motst full"] == rank_wide["Rank basmodell"]).sum())
+                                    x1, x2, x3 = st.columns(3)
+                                    x1.metric("Hästar förbättrade", improved)
+                                    x2.metric("Hästar försämrade", worsened)
+                                    x3.metric("Oförändrade", unchanged)
+                                finish = pd.to_numeric(rank_wide["current_finish_position"], errors="coerce")
+                                rank_wide["Resultat"] = finish.map(
+                                    lambda x: f"🥇 Vinnare ({int(x)})" if x == 1 else (f"Topp 3 ({int(x)})" if x in (2, 3) else (f"{int(x)}" if pd.notna(x) else "Ej placerad"))
+                                )
+                                ordered_cols = [horse_key, "horse_name", "Resultat"] + rank_cols + (["Förändring full mot bas"] if "Förändring full mot bas" in rank_wide else [])
+                                st.dataframe(rank_wide[ordered_cols].sort_values("Rank motst full" if "Rank motst full" in rank_wide else rank_cols[0]), use_container_width=True, hide_index=True)
+                                st.caption("Lägre ranknummer är bättre. Positiv förändring betyder att motståndarmodellen flyttade upp hästen.")
+                                top3_sets = {}
+                                for variant in variant_order:
+                                    subset = one_runner_race[one_runner_race["model_variant"].astype(str).eq(variant)]
+                                    top3_sets[variant] = set(subset.loc[subset["top3_pick"].astype(bool), horse_key].astype(str))
+                                agreement_rows = []
+                                for left, right in [("baseline", "opponent_last3_5"), ("baseline", "opponent_full"), ("opponent_last3_5", "opponent_full")]:
+                                    common = len(top3_sets[left] & top3_sets[right])
+                                    agreement_rows.append({
+                                        "Modellpar": f"{left} ↔ {right}",
+                                        "Gemensamma topp 3": f"{common}/3",
+                                        "Överlapp": common / 3,
+                                    })
+                                st.markdown("#### Hur överens är modellerna?")
+                                st.dataframe(pd.DataFrame(agreement_rows).style.format({"Överlapp": "{:.0%}"}), use_container_width=True, hide_index=True)
                     st.markdown("### Loppanalys – låsta förhandsprognoser")
                     runner_path = Path("models/prospective_runner_results.csv")
                     if runner_path.exists():
