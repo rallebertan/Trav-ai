@@ -159,9 +159,17 @@ if horse_options:
         individual["model_rank"] = pd.to_numeric(individual["model_rank"], errors="coerce")
         individual["model_probability_top3"] = pd.to_numeric(individual["model_probability_top3"], errors="coerce")
         individual = individual.sort_values("model_rank")
-        individual_display = individual[["model_version", "model_rank", "model_probability_top3"]].rename(
+        model_names = {
+            "trainer_driver_context_plus_10_relative_ranks": "Kusk- och tränarmodellen",
+            "opponent_full_prospective": "Motståndarmodellen",
+            "opponent_last3_5_trend_prospective": "Form- och trendmodellen",
+        }
+        individual["model_label"] = individual["model_version"].map(
+            lambda value: model_names.get(str(value), str(value))
+        )
+        individual_display = individual[["model_label", "model_rank", "model_probability_top3"]].rename(
             columns={
-                "model_version": "Modell",
+                "model_label": "Analysmodell",
                 "model_rank": "Modellrank",
                 "model_probability_top3": "Topp 3-sannolikhet",
             }
@@ -175,6 +183,7 @@ if horse_options:
         st.caption("Så här bedömde de tre separata modellerna hästen:")
         st.dataframe(individual_display, use_container_width=True, hide_index=True)
         valid_ranks = individual["model_rank"].dropna()
+        valid_probabilities = individual["model_probability_top3"].dropna()
         if len(valid_ranks) >= 2:
             spread = float(valid_ranks.max() - valid_ranks.min())
             if spread >= 4:
@@ -183,6 +192,29 @@ if horse_options:
                 st.success("Modellerna är relativt överens om hästens ranking.")
             else:
                 st.info(f"Viss skillnad mellan modellerna (rankningsspridning {spread:.1f}).")
+
+            best_rank = int(valid_ranks.min())
+            worst_rank = int(valid_ranks.max())
+            st.markdown("**Vad ligger bakom rankingen?**")
+            if best_rank == worst_rank:
+                st.write(f"Alla tillgängliga modeller placerar hästen på rank {best_rank}. Det ger en samstämmig bedömning.")
+            else:
+                st.write(f"Modellerna placerar hästen mellan rank {best_rank} och {worst_rank}. Konsensusrankingen sammanväger dessa placeringar.")
+            if len(valid_probabilities) >= 2:
+                low_probability = float(valid_probabilities.min())
+                high_probability = float(valid_probabilities.max())
+                st.write(
+                    f"Modellernas topp 3-bedömningar ligger mellan {low_probability:.1%} och {high_probability:.1%}. "
+                    "Detta är modellernas uppskattningar av topp 3-placering, inte vinstchans."
+                )
+            if spread >= 4:
+                st.write("Osäkerhetssignal: den stora skillnaden mellan modellernas ranking gör hästen mer svårbedömd.")
+            else:
+                st.write("Samstämmighetssignal: modellernas ranking ligger relativt nära varandra.")
+        st.caption(
+            "Förklaringen bygger på sparade modellrankingar och sannolikheter. "
+            "Detaljer om form, kusk, tränare och motstånd visas först när motsvarande hästfeatures sparas i prognosfilen."
+        )
     else:
         st.info("Individuella modellrader saknas för den här hästen i prognosfilen.")
     st.caption("Analysen visar modellernas ranking och topp 3-bedömning. Den är inte en garanti eller spelrekommendation.")
