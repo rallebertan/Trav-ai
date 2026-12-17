@@ -105,6 +105,82 @@ with t4:
                     m5.metric("Vinnaren rankad etta", f"{winner_top1_rate:.1%}" if race_count else "—")
                     st.warning("Litet urval ger osäkra procentsatser. Topp 3-sannolikheter är inte vinstsannolikheter. ROI visas inte eftersom verifierade förhandsodds saknas.")
 
+                    st.markdown("### Modelljämförelse – historiskt test")
+                    comparison_path = Path("models/opponent_quality_summary.csv")
+                    paired_path = Path("models/opponent_quality_bootstrap.csv")
+                    race_compare_path = Path("models/opponent_quality_race_comparison.csv")
+                    runner_compare_path = Path("models/opponent_quality_runner_predictions.csv")
+                    if not comparison_path.exists():
+                        st.info("Jämförelsedata saknas ännu. Kör i terminalen: python evaluate_opponent_quality.py")
+                    else:
+                        comparison = pd.read_csv(comparison_path)
+                        if not comparison.empty and {"variant", "top3_precision", "winner_in_top3", "winner_top1"}.issubset(comparison.columns):
+                            labels = {
+                                "baseline": "Basmodell",
+                                "opponent_last3_5": "Motståndare – senaste 3/5",
+                                "opponent_full": "Motståndare – full",
+                            }
+                            comparison["Modell"] = comparison["variant"].map(labels).fillna(comparison["variant"])
+                            metric_cols = [c for c in ["top3_precision", "winner_in_top3", "winner_top1"] if c in comparison]
+                            display_comparison = comparison[["Modell", "test_races", "test_rows"] + metric_cols].copy()
+                            display_comparison = display_comparison.rename(columns={
+                                "test_races": "Testlopp", "test_rows": "Teststarter",
+                                "top3_precision": "Topp 3-träff", "winner_in_top3": "Vinnare i topp 3",
+                                "winner_top1": "Vinnare rankad etta",
+                            })
+                            st.dataframe(display_comparison.style.format({
+                                c: "{:.1%}" for c in ["Topp 3-träff", "Vinnare i topp 3", "Vinnare rankad etta"] if c in display_comparison
+                            }), use_container_width=True, hide_index=True)
+                            chart_frame = comparison.set_index("Modell")[metric_cols].rename(columns={
+                                "top3_precision": "Topp 3-träff", "winner_in_top3": "Vinnare i topp 3",
+                                "winner_top1": "Vinnare rankad etta",
+                            }) * 100
+                            st.bar_chart(chart_frame)
+                        if paired_path.exists():
+                            paired = pd.read_csv(paired_path)
+                            if not paired.empty:
+                                st.markdown("#### Skillnad mot basmodellen – parat 95 % konfidensintervall")
+                                st.dataframe(paired, use_container_width=True, hide_index=True)
+                                st.caption("Ett intervall som omfattar noll ger inget tydligt stöd för att varianten är bättre eller sämre.")
+                        if race_compare_path.exists():
+                            race_comp = pd.read_csv(race_compare_path)
+                            if not race_comp.empty:
+                                st.markdown("#### Jämförelse på samma historiska lopp")
+                                race_keys = sorted(race_comp["race_key"].dropna().astype(str).unique())
+                                chosen_key = st.selectbox("Välj historiskt lopp", race_keys, key="opponent_race_key")
+                                one_race = race_comp[race_comp["race_key"].astype(str).eq(chosen_key)].copy()
+                                st.dataframe(one_race[["model_variant", "field_size", "top3_hits", "winner_model_rank", "winner_in_top3", "winner_top1"]], use_container_width=True, hide_index=True)
+                        if runner_compare_path.exists():
+                            runner_comp = pd.read_csv(runner_compare_path)
+                            if not runner_comp.empty:
+                                st.markdown("#### Hästarnas ranking i valt historiskt lopp")
+                                chosen_runner_key = st.selectbox("Lopp för hästanalys", sorted(runner_comp["race_key"].dropna().astype(str).unique()), key="opponent_runner_race_key")
+                                one_runner_race = runner_comp[runner_comp["race_key"].astype(str).eq(chosen_runner_key)].copy()
+                                variant_order = ["baseline", "opponent_last3_5", "opponent_full"]
+                                one_runner_race["model_variant"] = pd.Categorical(one_runner_race["model_variant"], categories=variant_order, ordered=True)
+                                one_runner_race = one_runner_race.sort_values(["model_variant", "model_rank"])
+                                show_cols = [c for c in ["model_variant", "model_rank", "horse_name", "start_number", "driver_name", "current_finish_position", "prediction", "is_winner", "top3_pick"] if c in one_runner_race]
+                                st.dataframe(one_runner_race[show_cols], use_container_width=True, hide_index=True)
+                    st.markdown("### Loppanalys – låsta förhandsprognoser")
+                    runner_path = Path("models/prospective_runner_results.csv")
+                    if runner_path.exists():
+                        prospective_runners = pd.read_csv(runner_path)
+                        if not prospective_runners.empty and {"race_id", "model_rank"}.issubset(prospective_runners.columns):
+                            race_options = prospective_runners.groupby("race_id").first().reset_index()
+                            race_options["race_label"] = race_options.apply(
+                                lambda row: f"{row.get('race_date', '')} | {row.get('track', '')} lopp {row.get('race_number_prediction', row.get('race_number', ''))} | {row['race_id']}",
+                                axis=1,
+                            )
+                            selected_race_label = st.selectbox("Välj rättat framåttestlopp", race_options["race_label"].tolist(), key="prospective_race_detail")
+                            selected_race_id = race_options.loc[race_options["race_label"].eq(selected_race_label), "race_id"].iloc[0]
+                            detail = prospective_runners[prospective_runners["race_id"].astype(str).eq(str(selected_race_id))].copy()
+                            detail["model_rank"] = pd.to_numeric(detail["model_rank"], errors="coerce")
+                            detail = detail.sort_values(["model_rank", "start_number"] if "start_number" in detail else ["model_rank"])
+                            detail_cols = [c for c in ["model_rank", "horse_name_prediction", "horse_name", "start_number", "driver_prediction", "driver", "finish_position", "result_status", "model_probability_top3", "is_top3", "is_winner", "settled"] if c in detail]
+                            st.dataframe(detail[detail_cols], use_container_width=True, hide_index=True)
+                    else:
+                        st.info("Loppdetaljer visas när rättningen har körts och models/prospective_runner_results.csv finns.")
+
                     daily = settled.groupby(settled["race_date"].dt.date).agg(
                         races=("race_id", "count"),
                         top3_hits=("top3_hits", "sum"),
