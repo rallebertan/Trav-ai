@@ -73,45 +73,43 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
     out = out.merge(race_strength, on=["race_id", "start_number"], how="left", validate="one_to_one")
 
     # Aggregate only prior calendar dates for the same horse. Same-day starts
-    # are excluded to avoid uncertain within-day ordering.
+    # are excluded. Use searchsorted over sorted NumPy arrays instead of
+    # rescanning every horse's complete history for every start (quadratic).
     out["horse_id"] = out["horse_id"].fillna("").astype(str)
     out["race_date"] = pd.to_datetime(out["race_date"], errors="coerce")
     out = out.sort_values(["horse_id", "race_date", "race_id"]).copy()
     feature_rows = []
-    for horse_id, group in out.groupby("horse_id", sort=False):
-        if not horse_id:
-            continue
-        records = group.to_dict("records")
-        for current in records:
-            current_date = current["race_date"]
-            if pd.isna(current_date):
-                continue
-            hist = [
-                r for r in records
-                if pd.notna(r["race_date"]) and r["race_date"] < current_date
-                and pd.notna(r["_opponent_strength"])
-            ]
-            hist.sort(key=lambda r: (r["race_date"], str(r["race_id"])))
-            last3 = hist[-3:]
-            last5 = hist[-5:]
-            previous3 = hist[-6:-3]
-            last3_vals = [r["_opponent_strength"] for r in last3]
-            last5_vals = [r["_opponent_strength"] for r in last5]
-            previous_vals = [r["_opponent_strength"] for r in previous3]
+    valid = out[out["horse_id"].ne("") & out["race_date"].notna()]
+    for horse_id, group in valid.groupby("horse_id", sort=False):
+        dates = group["race_date"].to_numpy(dtype="datetime64[ns]")
+        strengths = group["_opponent_strength"].to_numpy(dtype=float)
+        bests = group["_opponent_best"].to_numpy(dtype=float)
+        race_ids = group["race_id"].astype(str).to_numpy()
+        start_numbers = group["start_number"].astype(str).to_numpy()
+
+        for idx, current_date in enumerate(dates):
+            # left insertion point excludes every start on the current date.
+            stop = int(np.searchsorted(dates, current_date, side="left"))
+            prior_idx = np.flatnonzero(np.isfinite(strengths[:stop]))
+            prior_idx = prior_idx[-6:]
+            last3_idx = prior_idx[-3:]
+            last5_idx = prior_idx[-5:]
+            previous3_idx = prior_idx[-6:-3]
+            last3_vals = strengths[last3_idx]
+            last5_vals = strengths[last5_idx]
+            previous_vals = strengths[previous3_idx]
+            best_vals = bests[last5_idx]
             feature_rows.append({
-                "race_id": str(current["race_id"]),
-                "start_number": str(current["start_number"]),
-                "opponent_strength_last3": float(np.mean(last3_vals)) if last3_vals else np.nan,
-                "opponent_strength_last5": float(np.mean(last5_vals)) if last5_vals else np.nan,
+                "race_id": race_ids[idx],
+                "start_number": start_numbers[idx],
+                "opponent_strength_last3": float(np.mean(last3_vals)) if len(last3_vals) else np.nan,
+                "opponent_strength_last5": float(np.mean(last5_vals)) if len(last5_vals) else np.nan,
                 "opponent_strength_trend": (
                     float(np.mean(previous_vals) - np.mean(last3_vals))
-                    if previous_vals and last3_vals else np.nan
+                    if len(previous_vals) and len(last3_vals) else np.nan
                 ),
-                "opponent_strength_best_last5": (
-                    float(np.max([r["_opponent_best"] for r in last5]))
-                    if last5 else np.nan
-                ),
-                "opponent_history_races": len(hist),
+                "opponent_strength_best_last5": float(np.nanmax(best_vals)) if len(best_vals) and np.isfinite(best_vals).any() else np.nan,
+                "opponent_history_races": int(np.isfinite(strengths[:stop]).sum()),
             })
     features = pd.DataFrame(feature_rows)
     out = out.drop(columns=["_pre_race_strength", "_opponent_strength", "_opponent_best"])
