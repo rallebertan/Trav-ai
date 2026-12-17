@@ -209,9 +209,9 @@ def main():
     print("Sparat: models/prospective_race_results.csv")
     print("Sparat: models/prospective_evaluation_summary.json")
     if not version_summary.empty:
-        print("\\n=== RESULTAT PER MODELLVERSION ===")
+        print("\n=== RESULTAT PER MODELLVERSION ===")
         print(version_summary.to_string(index=False))
-    print("\\nSparat: models/prospective_model_version_summary.csv")
+    print("\nSparat: models/prospective_model_version_summary.csv")
     print("ROI beräknas inte: förhandsodds har ännu inte sparats separat.")
 
 
