@@ -269,8 +269,9 @@ def main():
         scored["top3_pick"] = scored["model_rank"].le(3)
         runner_columns = [
             "race_key", "race_date", "track", "race_id", "model_variant",
-            "horse_name", "start_number", "driver_name", "current_finish_position",
-            "prediction", "model_rank", "is_winner", "is_actual_top3", "top3_pick",
+            "distance", "start_method", "race_type", "horse_name", "start_number",
+            "driver_name", "current_finish_position", "prediction", "model_rank",
+            "is_winner", "is_actual_top3", "top3_pick",
         ]
         runner_parts.append(scored[[c for c in runner_columns if c in scored.columns]].copy())
 
@@ -284,6 +285,9 @@ def main():
                 "track": race["track"].iloc[0],
                 "race_id": str(race["race_id"].iloc[0]),
                 "model_variant": variant,
+                "distance": race["distance"].iloc[0] if "distance" in race else np.nan,
+                "start_method": race["start_method"].iloc[0] if "start_method" in race else "Okänd",
+                "race_type": race["race_type"].iloc[0] if "race_type" in race else "Okänd",
                 "field_size": int(len(race)),
                 "top3_hits": int(top3["is_actual_top3"].sum()),
                 "winner_model_rank": int(winner_rows["model_rank"].min()) if not winner_rows.empty else np.nan,
