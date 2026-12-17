@@ -78,7 +78,7 @@ def add_opponent_features(raw: pd.DataFrame) -> pd.DataFrame:
             current_date = current["race_date"]
             if pd.isna(current_date):
                 continue
-            eligible = [r for r in history if pd.notna(r["_opponent_strength"])]
+            eligible = [\n                r for r in history\n                if pd.notna(r["race_date"]) and r["race_date"] < current_date\n                and pd.notna(r["_opponent_strength"])\n            ]
             last3, last5 = eligible[-3:], eligible[-5:]
             previous3 = eligible[-6:-3]
             v3 = [r["_opponent_strength"] for r in last3]
