@@ -75,7 +75,12 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
     race_strength = pd.DataFrame(race_rows)
     out["race_id"] = out["race_id"].astype(str)
     out["start_number"] = out["start_number"].astype(str)
-    out = out.merge(race_strength, on=["race_id", "start_number"], how="left", validate="one_to_one")
+    # Attach only per-start opponent values needed for historical trends.
+    # Field-level values are merged exactly once below.
+    out = out.merge(
+        race_strength[["race_id", "start_number", "_opponent_strength", "_opponent_best"]],
+        on=["race_id", "start_number"], how="left", validate="one_to_one"
+    )
 
     # Aggregate only prior calendar dates for the same horse. Same-day starts
     # are excluded. Use searchsorted over sorted NumPy arrays instead of
