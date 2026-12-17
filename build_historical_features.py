@@ -107,6 +107,9 @@ def main():
         "prior_starts", "prior_wins", "prior_top3", "prior_win_rate",
         "prior_top3_rate", "days_since_last_start", "last5_prior_places",
         "last5_prior_wins", "last10_prior_wins", "last10_prior_top3",
+        "last3_avg_finish", "last5_avg_finish", "last3_top3_rate",
+        "last5_top3_rate", "recent_form_trend", "last5_gallops",
+        "last10_gallops", "last5_gallop_rate", "last10_gallop_rate",
         "prior_90d_starts", "prior_90d_wins", "prior_90d_top3",
         "prior_90d_win_rate", "prior_90d_top3_rate",
         "prior_365d_starts", "prior_365d_wins", "prior_365d_top3",
@@ -131,8 +134,18 @@ def main():
             ]
             places = [old["finish_position"] for old in history if old["finish_position"] and old["finish_position"] > 0]
             max_history_date = max((old["race_date"] for old in history), default=None)
+            last3 = history[-3:]
             last5 = history[-5:]
             last10 = history[-10:]
+            last3_places = [old["finish_position"] for old in last3
+                            if old["finish_position"] and old["finish_position"] > 0]
+            last5_valid_places = [old["finish_position"] for old in last5
+                                  if old["finish_position"] and old["finish_position"] > 0]
+            previous3 = history[-6:-3]
+            previous3_places = [old["finish_position"] for old in previous3
+                                if old["finish_position"] and old["finish_position"] > 0]
+            last5_gallops = sum(bool(old["galloped"]) for old in last5)
+            last10_gallops = sum(bool(old["galloped"]) for old in last10)
             last5_places = [
                 str(old["finish_position"]) if old["finish_position"] is not None else old["result_status"]
                 for old in last5
@@ -176,6 +189,19 @@ def main():
                 "last5_prior_wins": sum(1 for old in last5 if old["finish_position"] == 1),
                 "last10_prior_wins": sum(1 for old in last10 if old["finish_position"] == 1),
                 "last10_prior_top3": sum(1 for old in last10 if old["finish_position"] in (1, 2, 3)),
+                "last3_avg_finish": round(sum(last3_places) / len(last3_places), 3) if last3_places else "",
+                "last5_avg_finish": round(sum(last5_valid_places) / len(last5_valid_places), 3) if last5_valid_places else "",
+                "last3_top3_rate": round(sum(place in (1, 2, 3) for place in last3_places) / len(last3_places), 4) if last3_places else "",
+                "last5_top3_rate": round(sum(place in (1, 2, 3) for place in last5_valid_places) / len(last5_valid_places), 4) if last5_valid_places else "",
+                # Positive means the latest three starts have a better (lower) average placing.
+                "recent_form_trend": round(
+                    sum(previous3_places) / len(previous3_places)
+                    - sum(last3_places) / len(last3_places), 3
+                ) if previous3_places and last3_places else "",
+                "last5_gallops": last5_gallops,
+                "last10_gallops": last10_gallops,
+                "last5_gallop_rate": round(last5_gallops / len(last5), 4) if last5 else "",
+                "last10_gallop_rate": round(last10_gallops / len(last10), 4) if last10 else "",
                 "current_finish_position": current["finish_position"] if current["finish_position"] is not None else "",
                 "current_result_status": current["result_status"] or "",
             }
