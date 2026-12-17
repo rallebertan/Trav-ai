@@ -88,7 +88,13 @@ def main():
         if not files[0].exists():
             raise SystemExit(f"Hittar inte prognosfilen: {files[0]}")
     else:
-        files = [Path(p) for p in sorted(glob.glob(PREDICTION_GLOB))]
+        model_files = [Path(p) for p in sorted(glob.glob(PREDICTION_GLOB))]
+        consensus_files = [Path(p) for p in sorted(glob.glob("models/prospective_consensus_predictions_*.csv"))]
+        files = model_files + consensus_files
+    if args.file:
+        consensus_file = Path(str(files[0]).replace("prospective_predictions_", "prospective_consensus_predictions_"))
+        if consensus_file.exists():
+            files.append(consensus_file)
     pred = read_predictions(files)
     if args.date:
         pred = pred[pred["race_date"].dt.strftime("%Y-%m-%d").eq(args.date)].copy()
@@ -119,7 +125,9 @@ def main():
     merged["model_rank"] = pd.to_numeric(merged["model_rank"], errors="coerce")
 
     race_rows = []
-    for (race_id, race_date), race in merged.groupby(["race_id", "race_date"], dropna=False):
+    for (race_id, race_date, model_version), race in merged.groupby(
+        ["race_id", "race_date", "model_version"], dropna=False
+    ):
         settled = race[race["settled"] & ~race["is_scratched"]].copy()
         if settled.empty:
             continue
@@ -133,7 +141,7 @@ def main():
             "track": str(race["track"].iloc[0]) if "track" in race else "",
             "race_number": str(race["race_number_prediction"].iloc[0]) if "race_number_prediction" in race and pd.notna(race["race_number_prediction"].iloc[0]) and str(race["race_number_prediction"].iloc[0]).strip() not in {"", "nan"} else (str(race["race_number_result"].iloc[0]) if "race_number_result" in race and pd.notna(race["race_number_result"].iloc[0]) else ""),
             "source_file": str(race["source_file"].iloc[0]),
-            "model_version": str(race["model_version"].iloc[0]) if "model_version" in race else "unknown",
+            "model_version": str(model_version) if pd.notna(model_version) else "unknown",
             "settled_starters": int(len(settled)),
             "top3_picks": int(len(top3)),
             "top3_hits": int(top3["is_top3"].sum()),
