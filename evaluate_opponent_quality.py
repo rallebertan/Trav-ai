@@ -22,7 +22,7 @@ from evaluate_error_analysis import (
 )
 
 CONTEXT = ["post_position", "distance", "start_method", "track"]
-BOOTSTRAPS = 2000
+BOOTSTRAPS = 500
 SEED = 20261217
 OPPONENT_FEATURES = [
     "opponent_strength_last3",
@@ -210,28 +210,14 @@ def main():
             "current_field_opponent_count",
         ) if c in df.columns
     ]
+    # Keep the first pass intentionally compact: compare the baseline with
+    # the two new feature groups, their combination, and the existing full
+    # opponent feature set. This cuts repeated model fits substantially.
     variants = {
         "baseline": [],
         "sample_size_shrunk": shrink_features,
         "current_field_strength": field_features,
         "sample_shrunk_plus_field": shrink_features + field_features,
-        "opponent_last3_only": ["opponent_strength_last3"],
-        "opponent_last5_only": ["opponent_strength_last5"],
-        "opponent_trend_only": ["opponent_strength_trend"],
-        "opponent_best_only": ["opponent_strength_best_last5"],
-        "opponent_history_only": ["opponent_history_races"],
-        "opponent_last3_5": [
-            "opponent_strength_last3", "opponent_strength_last5",
-            "opponent_history_races",
-        ],
-        "opponent_last3_5_trend": [
-            "opponent_strength_last3", "opponent_strength_last5",
-            "opponent_strength_trend", "opponent_history_races",
-        ],
-        "opponent_last3_5_best": [
-            "opponent_strength_last3", "opponent_strength_last5",
-            "opponent_strength_best_last5", "opponent_history_races",
-        ],
         "opponent_full": OPPONENT_FEATURES,
     }
     predictions = {name: [] for name in variants}
