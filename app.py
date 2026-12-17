@@ -191,6 +191,33 @@ with t4:
                                 ordered_cols = [horse_key, "horse_name", "Resultat"] + rank_cols + (["Förändring full mot bas"] if "Förändring full mot bas" in rank_wide else [])
                                 st.dataframe(rank_wide[ordered_cols].sort_values("Rank motst full" if "Rank motst full" in rank_wide else rank_cols[0]), use_container_width=True, hide_index=True)
                                 st.caption("Lägre ranknummer är bättre. Positiv förändring betyder att motståndarmodellen flyttade upp hästen.")
+
+                                st.markdown("#### Överensstämmelse över hela testperioden")
+                                global_rows = []
+                                for left, right in [("baseline", "opponent_last3_5"), ("baseline", "opponent_full"), ("opponent_last3_5", "opponent_full")]:
+                                    left_set = runner_comp[runner_comp["model_variant"].eq(left) & runner_comp["top3_pick"].astype(bool)]
+                                    right_set = runner_comp[runner_comp["model_variant"].eq(right) & runner_comp["top3_pick"].astype(bool)]
+                                    joined = left_set[["race_key", horse_key]].merge(
+                                        right_set[["race_key", horse_key]], on=["race_key", horse_key], how="inner"
+                                    )
+                                    race_total = runner_comp["race_key"].nunique()
+                                    global_rows.append({
+                                        "Modellpar": f"{left} ↔ {right}",
+                                        "Genomsnittliga gemensamma topp 3": joined.groupby("race_key").size().mean() if not joined.empty else 0,
+                                        "Lopp med exakt samma topp 3": int(joined.groupby("race_key").size().eq(3).sum()),
+                                        "Testlopp": race_total,
+                                    })
+                                st.dataframe(pd.DataFrame(global_rows).round(2), use_container_width=True, hide_index=True)
+                                if race_compare_path.exists():
+                                    race_all = pd.read_csv(race_compare_path)
+                                    wide_hits = race_all.pivot_table(index="race_key", columns="model_variant", values="top3_hits", aggfunc="first")
+                                    if {"baseline", "opponent_full"}.issubset(wide_hits.columns):
+                                        delta_hits = wide_hits["opponent_full"] - wide_hits["baseline"]
+                                        r1, r2, r3 = st.columns(3)
+                                        r1.metric("Lopp med fler topp 3-träffar", int((delta_hits > 0).sum()))
+                                        r2.metric("Lopp med samma antal", int((delta_hits == 0).sum()))
+                                        r3.metric("Lopp med färre träffar", int((delta_hits < 0).sum()))
+                                        st.caption("Jämförelsen gäller samma historiska lopp för båda modellerna.")
                                 top3_sets = {}
                                 for variant in variant_order:
                                     subset = one_runner_race[one_runner_race["model_variant"].astype(str).eq(variant)]
