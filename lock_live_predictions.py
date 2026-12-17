@@ -29,6 +29,7 @@ from trav_ai.atg import AtgClient
 from trav_ai.storage import connect, save_race, save_snapshot
 from import_all_races import calendar_races
 from evaluate_error_analysis import PREFIXES, make_model
+from evaluate_opponent_quality import add_opponent_features
 
 DB_PATH = Path("data/trav_ai.sqlite3")
 COMBINED_PATH = Path("data/combined_historical_features.csv")
@@ -172,6 +173,9 @@ def main():
     print(f"Hämtade och sparade {saved} kommande loppkort lokalt.")
     rebuild_features()
     df = prepare_frame(Path(args.features))
+    # Add leak-safe opponent-strength features using each horse's opponent
+    # history strictly before the date of the corresponding historical race.
+    df = add_opponent_features(df)
 
     # Train only on completed historical starts from dates before target day.
     known = ~df["current_result_status"].isin(EXCLUDED_STATUS)
@@ -235,37 +239,56 @@ def main():
 
     categorical = [col for col in CONTEXT if col in df.columns]
     features = numeric + rank_features
-    model = make_model(features, categorical)
-    model.fit(train[features + categorical], train["target_top3"])
-    live["model_probability_top3"] = model.predict_proba(
-        live[features + categorical]
-    )[:, 1]
-    live["model_rank"] = live.groupby("race_id")["model_probability_top3"].rank(
-        method="first", ascending=False
-    )
-
+    variants = {
+        "trainer_driver_context_plus_10_relative_ranks": [],
+        "opponent_full_prospective": [
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_strength_trend", "opponent_strength_best_last5",
+            "opponent_history_races",
+        ],
+        "opponent_last3_5_trend_prospective": [
+            "opponent_strength_last3", "opponent_strength_last5",
+            "opponent_strength_trend", "opponent_history_races",
+        ],
+    }
     schedule = {item["race_id"]: item for item in races}
-    live["scheduled_start_utc"] = live["race_id"].astype(str).map(
-        lambda rid: schedule[rid]["scheduled_start_utc"]
-    )
-    live["track"] = live["race_id"].astype(str).map(
-        lambda rid: schedule[rid]["track"]
-    )
-    live["race_number"] = live["race_id"].astype(str).map(
-        lambda rid: schedule[rid]["race_number"]
-    )
-    live["locked_at_utc"] = datetime.now(timezone.utc).isoformat()
-    live["model_version"] = "trainer_driver_context_plus_10_relative_ranks"
-    output_cols = [
-        "locked_at_utc", "scheduled_start_utc", "race_date", "race_id",
-        "track", "race_number", "start_number", "horse_name", "driver_name", "trainer_name",
-        "model_probability_top3", "model_rank", "model_version",
-    ]
-    for col in output_cols:
-        if col not in live.columns:
-            live[col] = ""
-    output = live[output_cols].sort_values(
-        ["scheduled_start_utc", "race_id", "model_rank"]
+    outputs = []
+    training_features = {}
+    for version, opponent_cols in variants.items():
+        selected_features = features + opponent_cols
+        model = make_model(selected_features, categorical)
+        model.fit(train[selected_features + categorical], train["target_top3"])
+        scored = live.copy()
+        scored["model_probability_top3"] = model.predict_proba(
+            scored[selected_features + categorical]
+        )[:, 1]
+        scored["model_rank"] = scored.groupby("race_id")["model_probability_top3"].rank(
+            method="first", ascending=False
+        )
+        scored["model_version"] = version
+        scored["scheduled_start_utc"] = scored["race_id"].astype(str).map(
+            lambda rid: schedule[rid]["scheduled_start_utc"]
+        )
+        scored["track"] = scored["race_id"].astype(str).map(
+            lambda rid: schedule[rid]["track"]
+        )
+        scored["race_number"] = scored["race_id"].astype(str).map(
+            lambda rid: schedule[rid]["race_number"]
+        )
+        scored["locked_at_utc"] = datetime.now(timezone.utc).isoformat()
+        output_cols = [
+            "locked_at_utc", "scheduled_start_utc", "race_date", "race_id",
+            "track", "race_number", "start_number", "horse_name", "driver_name",
+            "trainer_name", "model_probability_top3", "model_rank", "model_version",
+        ]
+        for col in output_cols:
+            if col not in scored.columns:
+                scored[col] = ""
+        outputs.append(scored[output_cols])
+        training_features[version] = selected_features + categorical
+
+    output = pd.concat(outputs, ignore_index=True).sort_values(
+        ["scheduled_start_utc", "race_id", "model_version", "model_rank"]
     )
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -276,15 +299,15 @@ def main():
     metadata = {
         "target_date": target_date,
         "locked_at_utc": datetime.now(timezone.utc).isoformat(),
-        "model_version": "trainer_driver_context_plus_10_relative_ranks",
+        "model_versions": list(variants.keys()),
         "training_start": train["race_date"].min().date().isoformat(),
         "training_end": train["race_date"].max().date().isoformat(),
         "training_rows": int(len(train)),
         "training_races": int(train["race_id"].nunique()),
         "prediction_races": int(output["race_id"].nunique()),
-        "prediction_starts": int(len(output)),
-        "features": features + categorical,
-        "note": "Prospective research test; no odds or current race outcomes used as model inputs.",
+        "prediction_starts_per_model": int(len(output) // len(variants)),
+        "features_by_model": training_features,
+        "note": "Prospective research test; three models scored on identical race cards. No odds or current race outcomes used as model inputs.",
     }
     json_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Träningsperiod: {metadata['training_start']} till {metadata['training_end']}")
