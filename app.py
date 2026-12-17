@@ -115,7 +115,75 @@ a.metric("Omgångar", conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0
 b.metric("Lopp", conn.execute("SELECT COUNT(*) FROM races").fetchone()[0])
 c.metric("Hästrader", conn.execute("SELECT COUNT(*) FROM horses").fetchone()[0])
 d.metric("Rådatabilder", conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0])
-t1,t2,t3,t4 = st.tabs(["Hästar & lopp", "Historiska omgångar", "Datakvalitet", "Framåttest"])
+t0,t1,t2,t3,t4 = st.tabs(["🏇 Dagens trav", "Hästar & lopp", "Historiska omgångar", "Datakvalitet", "Framåttest"])
+with t0:
+    st.subheader("Dagens trav – låsta AI-prognoser")
+    st.caption("Visar sparade förhandsprognoser. Topp 3-sannolikhet betyder uppskattad chans att nå topp tre – inte vinstsannolikhet.")
+    prediction_files = sorted(
+        Path("models").glob("prospective_predictions_*.csv"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if not prediction_files:
+        st.info("Inga låsta prognoser hittades ännu. Kör exempelvis i terminalen: python lock_live_predictions.py --date YYYY-MM-DD")
+    else:
+        frames = []
+        for prediction_file in prediction_files:
+            try:
+                part = pd.read_csv(prediction_file)
+                if not part.empty:
+                    part["source_file"] = prediction_file.name
+                    frames.append(part)
+            except Exception:
+                continue
+        if not frames:
+            st.warning("Det finns prognosfiler, men ingen kunde läsas.")
+        else:
+            predictions = pd.concat(frames, ignore_index=True)
+            required_prediction_cols = {"race_id", "track", "race_number", "horse_name", "model_rank", "model_probability_top3", "model_version"}
+            missing_prediction_cols = required_prediction_cols - set(predictions.columns)
+            if missing_prediction_cols:
+                st.error("Prognosfilen saknar kolumner: " + ", ".join(sorted(missing_prediction_cols)))
+            else:
+                predictions["race_date"] = pd.to_datetime(predictions.get("race_date"), errors="coerce").dt.date
+                predictions["model_rank"] = pd.to_numeric(predictions["model_rank"], errors="coerce")
+                predictions["model_probability_top3"] = pd.to_numeric(predictions["model_probability_top3"], errors="coerce")
+                available_dates = sorted(predictions["race_date"].dropna().unique(), reverse=True)
+                if not available_dates:
+                    st.warning("Prognosfilerna saknar giltiga tävlingsdatum.")
+                else:
+                    chosen_date = st.selectbox("Tävlingsdatum", available_dates, format_func=lambda value: value.strftime("%Y-%m-%d"))
+                    day_predictions = predictions[predictions["race_date"].eq(chosen_date)].copy()
+                    tracks = sorted(day_predictions["track"].dropna().astype(str).unique())
+                    chosen_track = st.selectbox("Bana", tracks) if tracks else None
+                    track_predictions = day_predictions[day_predictions["track"].astype(str).eq(str(chosen_track))] if chosen_track else day_predictions.iloc[0:0]
+                    race_labels = track_predictions[["race_id", "race_number"]].drop_duplicates().sort_values("race_number").apply(
+                        lambda row: f"Lopp {row['race_number']} – {row['race_id']}", axis=1
+                    ).tolist()
+                    if not race_labels:
+                        st.info("Inga lopp finns för valt datum och bana.")
+                    else:
+                        selected_race_label = st.selectbox("Lopp", race_labels)
+                        selected_race_id = selected_race_label.split(" – ", 1)[1]
+                        race_predictions = track_predictions[track_predictions["race_id"].astype(str).eq(selected_race_id)].copy()
+                        model_versions = sorted(race_predictions["model_version"].dropna().astype(str).unique())
+                        selected_model = st.selectbox("AI-modell", model_versions)
+                        model_view = race_predictions[race_predictions["model_version"].astype(str).eq(selected_model)].sort_values(["model_rank", "start_number"] if "start_number" in race_predictions else ["model_rank"]).copy()
+                        model_view["Rank"] = model_view["model_rank"].astype("Int64")
+                        model_view["Topp 3-sannolikhet"] = model_view["model_probability_top3"].map(lambda value: f"{value:.1%}" if pd.notna(value) else "—")
+                        display_cols = ["Rank"]
+                        for col in ["start_number", "horse_name", "driver_name", "trainer_name", "Topp 3-sannolikhet"]:
+                            if col in model_view:
+                                display_cols.append(col)
+                        display = model_view[display_cols].rename(columns={
+                            "start_number": "Startnr", "horse_name": "Häst",
+                            "driver_name": "Kusk", "trainer_name": "Tränare",
+                        })
+                        st.dataframe(display, use_container_width=True, hide_index=True)
+                        locked_at = model_view["locked_at_utc"].iloc[0] if "locked_at_utc" in model_view and not model_view.empty else None
+                        if locked_at:
+                            st.caption(f"Prognosen låstes: {locked_at} · Källa: {model_view['source_file'].iloc[0]}")
+                        st.caption("Modellerna är forskningsmodeller. Kontrollera alltid aktuell startlista och strykningar.")
 with t1:
     rows = conn.execute("SELECT h.horse_name,h.start_number,h.driver,h.trainer,h.post_position,h.finish_position,h.odds,h.race_id,r.game_id FROM horses h LEFT JOIN races r ON r.race_id=h.race_id ORDER BY r.game_id DESC,h.start_number").fetchall()
     if rows: st.dataframe(pd.DataFrame([dict(x) for x in rows]), use_container_width=True, hide_index=True)
