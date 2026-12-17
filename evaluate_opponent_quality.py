@@ -254,6 +254,48 @@ def main():
     pd.DataFrame(fold_rows).to_csv(MODEL_DIR / "opponent_quality_folds.csv", index=False)
     pd.DataFrame(deltas).to_csv(MODEL_DIR / "opponent_quality_bootstrap.csv", index=False)
 
+    # Keep out-of-time, same-race predictions for direct model comparison and
+    # transparent race-by-race diagnostics in the Streamlit dashboard.
+    runner_parts = []
+    race_parts = []
+    for variant, frame in all_preds.items():
+        scored = frame.copy()
+        scored["model_variant"] = variant
+        scored["model_rank"] = scored.groupby("race_key")["prediction"].rank(
+            method="first", ascending=False
+        ).astype(int)
+        scored["is_winner"] = scored["current_finish_position"].eq(1)
+        scored["is_actual_top3"] = scored["target_top3"].eq(1)
+        scored["top3_pick"] = scored["model_rank"].le(3)
+        runner_parts.append(scored[[
+            "race_key", "race_date", "track", "race_id", "model_variant",
+            "horse_name", "start_number", "driver_name", "current_finish_position",
+            "prediction", "model_rank", "is_winner", "is_actual_top3", "top3_pick",
+        ]].copy())
+
+        for race_key, race in scored.groupby("race_key", sort=False):
+            winner_rows = race[race["is_winner"]]
+            ranked = race.sort_values(["model_rank", "start_number"])
+            top3 = ranked[ranked["top3_pick"]]
+            race_parts.append({
+                "race_key": race_key,
+                "race_date": race["race_date"].iloc[0].date().isoformat(),
+                "track": race["track"].iloc[0],
+                "race_id": str(race["race_id"].iloc[0]),
+                "model_variant": variant,
+                "field_size": int(len(race)),
+                "top3_hits": int(top3["is_actual_top3"].sum()),
+                "winner_model_rank": int(winner_rows["model_rank"].min()) if not winner_rows.empty else np.nan,
+                "winner_in_top3": int(not winner_rows.empty and winner_rows["model_rank"].min() <= 3),
+                "winner_top1": int(not winner_rows.empty and winner_rows["model_rank"].min() == 1),
+            })
+    pd.concat(runner_parts, ignore_index=True).to_csv(
+        MODEL_DIR / "opponent_quality_runner_predictions.csv", index=False
+    )
+    pd.DataFrame(race_parts).to_csv(
+        MODEL_DIR / "opponent_quality_race_comparison.csv", index=False
+    )
+
     print("=== TRAV-AI: MOTSTÅNDSKVALITET ===")
     print(f"Teststarter: {len(all_preds['baseline'])} | lopp: {len(base)}")
     print(pd.DataFrame(summary).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
