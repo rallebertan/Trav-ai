@@ -296,6 +296,31 @@ def main():
     csv_path = MODEL_DIR / f"prospective_predictions_{target.strftime('%Y%m%d')}_{stamp}.csv"
     json_path = MODEL_DIR / f"prospective_predictions_{target.strftime('%Y%m%d')}_{stamp}.json"
     output.to_csv(csv_path, index=False, encoding="utf-8-sig")
+
+    # Freeze a separate consensus file before the races start. The consensus
+    # uses the mean rank and mean top-3 probability across the three models.
+    consensus_keys = ["race_id", "start_number"]
+    consensus = output.groupby(consensus_keys, dropna=False).agg(
+        locked_at_utc=("locked_at_utc", "first"),
+        scheduled_start_utc=("scheduled_start_utc", "first"),
+        race_date=("race_date", "first"),
+        track=("track", "first"),
+        race_number=("race_number", "first"),
+        horse_name=("horse_name", "first"),
+        driver_name=("driver_name", "first"),
+        trainer_name=("trainer_name", "first"),
+        model_probability_top3=("model_probability_top3", "mean"),
+        model_rank=("model_rank", "mean"),
+        model_count=("model_version", "nunique"),
+    ).reset_index()
+    consensus["model_version"] = "consensus_3_models"
+    consensus = consensus.sort_values(["race_id", "model_rank", "start_number"])
+    consensus["model_rank"] = consensus.groupby("race_id")["model_rank"].rank(
+        method="first", ascending=True
+    )
+    consensus_path = MODEL_DIR / f"prospective_consensus_predictions_{target.strftime('%Y%m%d')}_{stamp}.csv"
+    consensus.to_csv(consensus_path, index=False, encoding="utf-8-sig")
+
     metadata = {
         "target_date": target_date,
         "locked_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -317,6 +342,7 @@ def main():
     for _, row in output.drop_duplicates("race_id").sort_values("scheduled_start_utc").iterrows():
         print(f"  {row['track']} lopp {row['race_number']} – {row['scheduled_start_utc']}")
     print(f"Prognoser: {csv_path}")
+    print(f"Konsensusprognos: {consensus_path}")
     print(f"Metadata: {json_path}")
     print("Spara filerna. De skrivs inte över av senare körningar.")
     print("Detta är ett framåttest, inte ett bevis på lönsamhet.")
