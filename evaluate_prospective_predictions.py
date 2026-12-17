@@ -125,8 +125,8 @@ def main():
     merged["model_rank"] = pd.to_numeric(merged["model_rank"], errors="coerce")
 
     race_rows = []
-    for (race_id, race_date, model_version), race in merged.groupby(
-        ["race_id", "race_date", "model_version"], dropna=False
+    for (race_id, race_date, model_version, source_file), race in merged.groupby(
+        ["race_id", "race_date", "model_version", "source_file"], dropna=False
     ):
         settled = race[race["settled"] & ~race["is_scratched"]].copy()
         if settled.empty:
@@ -140,7 +140,7 @@ def main():
             "race_id": str(race_id),
             "track": str(race["track"].iloc[0]) if "track" in race else "",
             "race_number": str(race["race_number_prediction"].iloc[0]) if "race_number_prediction" in race and pd.notna(race["race_number_prediction"].iloc[0]) and str(race["race_number_prediction"].iloc[0]).strip() not in {"", "nan"} else (str(race["race_number_result"].iloc[0]) if "race_number_result" in race and pd.notna(race["race_number_result"].iloc[0]) else ""),
-            "source_file": str(race["source_file"].iloc[0]),
+            "source_file": str(source_file),
             "model_version": str(model_version) if pd.notna(model_version) else "unknown",
             "settled_starters": int(len(settled)),
             "top3_picks": int(len(top3)),
