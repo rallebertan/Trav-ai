@@ -117,6 +117,28 @@ def main():
         how="left", validate="one_to_one"
     )
 
+    base["race_id"] = base["race_id"].astype(str)
+    base["start_number"] = base["start_number"].astype(str)
+    base["race_date"] = pd.to_datetime(base["race_date"], errors="coerce")
+
+    base_numeric = groups["trainer"] + groups["driver"]
+    numeric = []
+    for col in base_numeric:
+        if col in base.columns and pd.to_numeric(base[col], errors="coerce").notna().any():
+            base[col] = pd.to_numeric(base[col], errors="coerce")
+            numeric.append(col)
+
+    rank_features = []
+    for source_cols in RELATIVE_SOURCE.values():
+        for col in source_cols:
+            if col not in base.columns:
+                continue
+            feature = f"rel_rank__{col}"
+            base[feature] = pd.to_numeric(base[col], errors="coerce").groupby(base["race_id"]).rank(method="average", pct=True)
+            rank_features.append(feature)
+
+    categorical = [c for c in CONTEXT if c in base.columns]
+
     market = market_data()
     if market.empty:
         raise SystemExit("Hittade inga importerade V64-marknadsandelar.")
@@ -129,38 +151,14 @@ def main():
         raise SystemExit("Inga V64-lopp har verifierad marknadssumma 98–102%. Kontrollera importen.")
     market = market[market.race_id.isin(valid_market_races)].copy()
 
-    base["race_id"] = base["race_id"].astype(str)
-    base["start_number"] = base["start_number"].astype(str)
-    base = base.merge(
+    target = base.merge(
         market[["race_id", "start_number", "v64_share_pct"]],
         on=["race_id", "start_number"], how="inner", validate="one_to_one"
     )
-    base["race_date"] = pd.to_datetime(base["race_date"], errors="coerce")
-    target = base.copy()
     if args.date:
         target = target[target.race_date.eq(pd.Timestamp(args.date))].copy()
     if target.empty:
         raise SystemExit("Inga V64-starter med verifierad marknadsdata matchar datumet/modellunderlaget.")
-
-    base_numeric = groups["trainer"] + groups["driver"]
-    numeric = []
-    for col in base_numeric:
-        if col in base.columns and pd.to_numeric(base[col], errors="coerce").notna().any():
-            base[col] = pd.to_numeric(base[col], errors="coerce")
-            target[col] = pd.to_numeric(target[col], errors="coerce")
-            numeric.append(col)
-
-    rank_features = []
-    for source_cols in RELATIVE_SOURCE.values():
-        for col in source_cols:
-            if col not in base.columns:
-                continue
-            feature = f"rel_rank__{col}"
-            base[feature] = pd.to_numeric(base[col], errors="coerce").groupby(base["race_id"]).rank(method="average", pct=True)
-            target[feature] = pd.to_numeric(target[col], errors="coerce").groupby(target["race_id"]).rank(method="average", pct=True)
-            rank_features.append(feature)
-
-    categorical = [c for c in CONTEXT if c in base.columns]
     output = []
     for race_date, target_day in target.groupby(target.race_date.dt.strftime("%Y-%m-%d"), sort=True):
         train = base[
