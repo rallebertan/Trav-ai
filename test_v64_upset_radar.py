@@ -1,9 +1,10 @@
 """Historical V64 upset-radar pilot.
 
-Scores imported V64 races using four existing Trav-AI model variants trained
-strictly before the race date, then compares model ranks with ATG V64 pool
-betDistribution and actual outcomes. This is a retrospective diagnostic, not
-a saved pre-race forecast and not a profitability test.
+Compares four existing Trav-AI model rankings with the V64 money distribution.
+All model training uses races strictly before the target race date. The market
+share is used only as a separate ranking signal; it is NOT treated as a
+calibrated win probability or compared directly with the model's top-three
+probability.
 
 Run: python test_v64_upset_radar.py
 Optional: python test_v64_upset_radar.py --date 2026-12-10
@@ -18,9 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from evaluate_error_analysis import (
-    DATA_PATH, MODEL_DIR, PREFIXES, load_data, make_model
-)
+from evaluate_error_analysis import DATA_PATH, MODEL_DIR, load_data, make_model
 from evaluate_opponent_quality import add_opponent_features
 
 DB_PATH = Path("data/trav_ai.sqlite3")
@@ -54,20 +53,20 @@ VARIANTS = {
 }
 
 
-def market_data():
+def market_data() -> pd.DataFrame:
     if not DB_PATH.exists():
         raise SystemExit(f"Saknar databas: {DB_PATH}")
-    conn = sqlite3.connect(DB_PATH)
-    rows = conn.execute("""
-        SELECT h.race_id, h.start_number, h.payload_json
-        FROM horses h
-        JOIN races r ON r.race_id=h.race_id
-        JOIN meetings m ON m.game_id=r.game_id
-        WHERE upper(m.game_type)='V64'
-    """).fetchall()
-    conn.close()
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute("""
+            SELECT h.race_id, h.start_number, h.scratched, h.payload_json
+            FROM horses h
+            JOIN races r ON r.race_id=h.race_id
+            JOIN meetings m ON m.game_id=r.game_id
+            WHERE upper(m.game_type)='V64'
+        """).fetchall()
+
     records = []
-    for race_id, start_number, raw in rows:
+    for race_id, start_number, scratched, raw in rows:
         try:
             payload = json.loads(raw or "{}")
         except (TypeError, json.JSONDecodeError):
@@ -79,10 +78,12 @@ def market_data():
             share = float(value) / 100.0 if value is not None else np.nan
         except (TypeError, ValueError):
             share = np.nan
+        is_scratched = str(scratched or "").strip().lower() in {"1", "true", "yes", "struken"}
         records.append({
             "race_id": str(race_id),
             "start_number": str(start_number),
             "v64_share_pct": share,
+            "market_scratched": is_scratched,
         })
     return pd.DataFrame(records)
 
@@ -99,57 +100,56 @@ def main():
     raw["race_date"] = pd.to_datetime(raw["race_date"], errors="coerce")
     raw = add_opponent_features(raw)
 
-    feature_names = [c for c in FIELD_COLS if c in raw.columns]
-    for col in feature_names:
+    for col in FIELD_COLS:
+        if col not in raw.columns:
+            raise SystemExit(f"Saknar fältstyrkefeature: {col}")
         raw[col] = pd.to_numeric(raw[col], errors="coerce")
-    if len(feature_names) != len(FIELD_COLS):
-        raise SystemExit("Saknar fältstyrkefeatures: " + ", ".join(set(FIELD_COLS)-set(feature_names)))
 
-    base = base.drop(columns=[
-        c for c in [
-            "opponent_strength_last3", "opponent_strength_last5",
-            "opponent_strength_trend", "opponent_strength_best_last5",
-            "opponent_history_races", *FIELD_COLS
-        ] if c in base.columns
-    ])
     merge_cols = [
         "race_id", "start_number",
         "opponent_strength_last3", "opponent_strength_last5",
         "opponent_strength_trend", "opponent_strength_best_last5",
         "opponent_history_races", *FIELD_COLS,
     ]
+    base = base.drop(columns=[c for c in merge_cols[2:] if c in base.columns])
     base = base.merge(
         raw[merge_cols], on=["race_id", "start_number"],
         how="left", validate="one_to_one"
     )
 
     market = market_data()
+    if market.empty:
+        raise SystemExit("Hittade inga importerade V64-marknadsandelar.")
+    market["race_id"] = market["race_id"].astype(str)
+    market["start_number"] = market["start_number"].astype(str)
+    market = market[~market.market_scratched].copy()
+    market_totals = market.groupby("race_id").v64_share_pct.sum(min_count=1)
+    valid_market_races = set(market_totals[market_totals.between(98.0, 102.0)].index)
+    if not valid_market_races:
+        raise SystemExit("Inga V64-lopp har verifierad marknadssumma 98–102%. Kontrollera importen.")
+    market = market[market.race_id.isin(valid_market_races)].copy()
+
     base["race_id"] = base["race_id"].astype(str)
     base["start_number"] = base["start_number"].astype(str)
-    base = base.merge(market, on=["race_id", "start_number"], how="left", validate="one_to_one")
-
-    dates = sorted(base.loc[base["race_id"].str.contains("_6_", regex=False), "race_date"].dropna().dt.strftime("%Y-%m-%d").unique())
+    base = base.merge(
+        market[["race_id", "start_number", "v64_share_pct"]],
+        on=["race_id", "start_number"], how="inner", validate="one_to_one"
+    )
+    base["race_date"] = pd.to_datetime(base["race_date"], errors="coerce")
+    target = base.copy()
     if args.date:
-        dates = [args.date]
-    if not dates:
-        raise SystemExit("Hittade inga V64-race i modellunderlaget. Kontrollera race_id-filter.")
-
-    # Identify V64 races directly from the market snapshot IDs, not by guessing
-    # the race number or track name.
-    market_races = set(market["race_id"].astype(str))
-    target = base[base["race_id"].astype(str).isin(market_races)].copy()
-    if args.date:
-        target = target[target.race_date.eq(pd.Timestamp(args.date))]
+        target = target[target.race_date.eq(pd.Timestamp(args.date))].copy()
     if target.empty:
-        raise SystemExit("Inga V64-starter matchar datumet i modellunderlaget.")
+        raise SystemExit("Inga V64-starter med verifierad marknadsdata matchar datumet/modellunderlaget.")
 
     base_numeric = groups["trainer"] + groups["driver"]
     numeric = []
     for col in base_numeric:
-        if col in target.columns and pd.to_numeric(base[col], errors="coerce").notna().any():
+        if col in base.columns and pd.to_numeric(base[col], errors="coerce").notna().any():
             base[col] = pd.to_numeric(base[col], errors="coerce")
             target[col] = pd.to_numeric(target[col], errors="coerce")
             numeric.append(col)
+
     rank_features = []
     for source_cols in RELATIVE_SOURCE.values():
         for col in source_cols:
@@ -159,11 +159,9 @@ def main():
             base[feature] = pd.to_numeric(base[col], errors="coerce").groupby(base["race_id"]).rank(method="average", pct=True)
             target[feature] = pd.to_numeric(target[col], errors="coerce").groupby(target["race_id"]).rank(method="average", pct=True)
             rank_features.append(feature)
-    categorical = [c for c in CONTEXT if c in base.columns]
-    base["race_date"] = pd.to_datetime(base["race_date"], errors="coerce")
-    target["race_date"] = pd.to_datetime(target["race_date"], errors="coerce")
-    output = []
 
+    categorical = [c for c in CONTEXT if c in base.columns]
+    output = []
     for race_date, target_day in target.groupby(target.race_date.dt.strftime("%Y-%m-%d"), sort=True):
         train = base[
             (base.race_date < pd.Timestamp(race_date))
@@ -179,15 +177,21 @@ def main():
 
         scored_variants = []
         for label, extra in VARIANTS.items():
-            selected = numeric + rank_features + extra
-            selected = list(dict.fromkeys(c for c in selected if c in train.columns and c in target_day.columns))
+            selected = list(dict.fromkeys(
+                c for c in numeric + rank_features + extra
+                if c in train.columns and c in target_day.columns
+            ))
             if not selected:
                 continue
             model = make_model(selected, categorical)
             model.fit(train[selected + categorical], train.target_top3)
             scored = target_day.copy()
-            scored["prob"] = model.predict_proba(scored[selected + categorical])[:, 1]
-            scored["model_rank"] = scored.groupby("race_id").prob.rank(method="first", ascending=False).astype(int)
+            scored["top3_probability"] = model.predict_proba(
+                scored[selected + categorical]
+            )[:, 1]
+            scored["model_rank"] = scored.groupby("race_id").top3_probability.rank(
+                method="first", ascending=False
+            ).astype(int)
             scored["model_name"] = label
             scored_variants.append(scored)
 
@@ -195,26 +199,61 @@ def main():
             continue
         all_scored = pd.concat(scored_variants, ignore_index=True)
         for race_id, race in all_scored.groupby("race_id", sort=False):
-            race_meta = race.iloc[0]
-            print(f"\n=== {race_meta.track} | lopp {race_meta.get('race_number', '?')} | {race_date} ===")
-            model_piv = race.pivot_table(index=["start_number", "horse_name"], columns="model_name", values="model_rank", aggfunc="first")
-            market_piv = race.drop_duplicates(["start_number", "horse_name"]).set_index(["start_number", "horse_name"])
-            market_piv = market_piv[["v64_share_pct", "current_finish_position", "current_result_status"]]
-            joined = model_piv.join(market_piv, how="left")
+            meta = race.iloc[0]
+            market_race = race.drop_duplicates(["start_number"]).copy()
+            market_race["market_rank"] = market_race.v64_share_pct.rank(
+                method="min", ascending=False
+            ).astype(int)
+            model_pivot = race.pivot_table(
+                index=["start_number", "horse_name"],
+                columns="model_name", values="model_rank", aggfunc="first"
+            )
+            prob_pivot = race.pivot_table(
+                index=["start_number", "horse_name"],
+                columns="model_name", values="top3_probability", aggfunc="first"
+            )
+            market_pivot = market_race.set_index(["start_number", "horse_name"])
+            joined = model_pivot.join(prob_pivot, rsuffix="_prob").join(
+                market_pivot[["v64_share_pct", "market_rank", "current_finish_position",
+                              "current_result_status"]], how="left"
+            )
             rank_cols = list(VARIANTS.keys())
-            joined["ai_mean_rank"] = joined[[c for c in rank_cols if c in joined.columns]].mean(axis=1)
-            joined["ai_best_rank"] = joined[[c for c in rank_cols if c in joined.columns]].min(axis=1)
-            joined["underdog_gap"] = joined["v64_share_pct"] - (100 / len(joined))
-            joined = joined.sort_values(["ai_mean_rank", "v64_share_pct"], ascending=[True, True])
-            print(joined.to_string(float_format=lambda x: f"{x:.2f}"))
+            present_ranks = [c for c in rank_cols if c in joined.columns]
+            present_probs = [c for c in rank_cols if c in prob_pivot.columns]
+            joined["ai_mean_rank"] = joined[present_ranks].mean(axis=1)
+            joined["ai_top3_votes"] = joined[present_ranks].le(3).sum(axis=1)
+            joined["ai_mean_top3_probability"] = prob_pivot[present_probs].mean(axis=1)
+            joined["rank_advantage"] = joined["market_rank"] - joined["ai_mean_rank"]
+            # Pilot flag: low market support, strong AI rank and at least one model
+            # independently placing the horse in its top three.
+            joined["upset_candidate"] = (
+                joined.v64_share_pct.le(10.0)
+                & joined.ai_mean_rank.le(4.0)
+                & joined.ai_top3_votes.ge(1)
+            )
+            joined = joined.sort_values(
+                ["upset_candidate", "rank_advantage", "ai_mean_rank", "v64_share_pct"],
+                ascending=[False, False, True, True]
+            )
+            print(f"\n=== {meta.track} | lopp {meta.get('race_number', '?')} | {race_date} ===")
+            print(joined[[
+                "v64_share_pct", "market_rank", "ai_mean_rank", "ai_top3_votes",
+                "rank_advantage", "upset_candidate", "current_finish_position",
+                "current_result_status"
+            ]].to_string(float_format=lambda x: f"{x:.2f}"))
+
             for (horse_no, horse_name), row in joined.iterrows():
                 output.append({
                     "race_date": race_date, "race_id": race_id,
-                    "track": race_meta.track, "race_number": race_meta.get("race_number"),
+                    "track": meta.track, "race_number": meta.get("race_number"),
                     "start_number": horse_no, "horse_name": horse_name,
                     "v64_share_pct": row.get("v64_share_pct"),
+                    "market_rank": row.get("market_rank"),
                     "ai_mean_rank": row.get("ai_mean_rank"),
-                    "ai_best_rank": row.get("ai_best_rank"),
+                    "ai_top3_votes": row.get("ai_top3_votes"),
+                    "ai_mean_top3_probability": row.get("ai_mean_top3_probability"),
+                    "rank_advantage": row.get("rank_advantage"),
+                    "upset_candidate": bool(row.get("upset_candidate")),
                     "finish_position": row.get("current_finish_position"),
                     "result_status": row.get("current_result_status"),
                     **{c: row.get(c) for c in rank_cols},
@@ -226,12 +265,21 @@ def main():
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     path = MODEL_DIR / "v64_upset_radar_pilot.csv"
     result.to_csv(path, index=False)
+    candidates = result[result.upset_candidate]
+    settled = result[result.result_status.eq("placerad")]
+    winners = settled[settled.finish_position.eq(1)]
+    candidate_winners = candidates[candidates.finish_position.eq(1)]
+    candidate_top3 = candidates[pd.to_numeric(candidates.finish_position, errors="coerce").between(1, 3)]
     print("\n=== SKRÄLLRADAR – PILOT ===")
     print(f"Lopp analyserade: {result.race_id.nunique()} | Häststarter: {len(result)}")
-    print(f"Starter med spelprocent: {result.v64_share_pct.notna().sum()}/{len(result)}")
+    print(f"Starter med verifierad V64-insatsandel: {result.v64_share_pct.notna().sum()}/{len(result)}")
+    print(f"Skrällkandidater (<=10% marknadsandel, AI-medelrank <=4, minst en modell topp 3): {len(candidates)}")
+    print(f"Kandidater som vann: {len(candidate_winners)}")
+    print(f"Kandidater som kom topp 3: {len(candidate_top3)}")
+    print(f"Alla identifierade vinnare i testet: {len(winners)}")
     print(f"Resultat sparat: {path}")
     print("OBS: Retrospektivt test med historik strikt före tävlingsdagen; inte en sparad förhandsprognos.")
-    print("OBS: Detta mäter ranking och marknadsskillnad, inte spelvinst eller ROI.")
+    print("OBS: AI-rank och marknadsandel är olika mått. Detta mäter urval, inte spelvinst eller ROI.")
 
 
 if __name__ == "__main__":
