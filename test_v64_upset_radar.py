@@ -111,33 +111,44 @@ def main():
         "opponent_strength_trend", "opponent_strength_best_last5",
         "opponent_history_races", *FIELD_COLS,
     ]
+    # Keep the standard-race training population, but score every imported
+    # V64 target race. load_data() intentionally filters unusual distances,
+    # tracks and start methods for general model evaluation; that filter must
+    # not silently remove V64 legs from the upset-radar target set.
     base = base.drop(columns=[c for c in merge_cols[2:] if c in base.columns])
     base = base.merge(
         raw[merge_cols], on=["race_id", "start_number"],
         how="left", validate="one_to_one"
     )
-
     base["race_id"] = base["race_id"].astype(str)
     base["start_number"] = base["start_number"].astype(str)
     base["race_date"] = pd.to_datetime(base["race_date"], errors="coerce")
+
+    target_pool = raw.copy()
+    target_pool["race_id"] = target_pool["race_id"].astype(str)
+    target_pool["start_number"] = target_pool["start_number"].astype(str)
+    target_pool["race_date"] = pd.to_datetime(target_pool["race_date"], errors="coerce")
 
     base_numeric = groups["trainer"] + groups["driver"]
     numeric = []
     for col in base_numeric:
         if col in base.columns and pd.to_numeric(base[col], errors="coerce").notna().any():
             base[col] = pd.to_numeric(base[col], errors="coerce")
+            if col in target_pool.columns:
+                target_pool[col] = pd.to_numeric(target_pool[col], errors="coerce")
             numeric.append(col)
 
     rank_features = []
     for source_cols in RELATIVE_SOURCE.values():
         for col in source_cols:
-            if col not in base.columns:
+            if col not in base.columns or col not in target_pool.columns:
                 continue
             feature = f"rel_rank__{col}"
             base[feature] = pd.to_numeric(base[col], errors="coerce").groupby(base["race_id"]).rank(method="average", pct=True)
+            target_pool[feature] = pd.to_numeric(target_pool[col], errors="coerce").groupby(target_pool["race_id"]).rank(method="average", pct=True)
             rank_features.append(feature)
 
-    categorical = [c for c in CONTEXT if c in base.columns]
+    categorical = [c for c in CONTEXT if c in base.columns and c in target_pool.columns]
 
     market = market_data()
     if market.empty:
@@ -151,12 +162,17 @@ def main():
         raise SystemExit("Inga V64-lopp har verifierad marknadssumma 98–102%. Kontrollera importen.")
     market = market[market.race_id.isin(valid_market_races)].copy()
 
-    target = base.merge(
+    target = target_pool.merge(
         market[["race_id", "start_number", "v64_share_pct"]],
         on=["race_id", "start_number"], how="inner", validate="one_to_one"
     )
     if args.date:
         target = target[target.race_date.eq(pd.Timestamp(args.date))].copy()
+    print(
+        f"V64-marknadsraces med verifierad summa: {len(valid_market_races)} | "
+        f"målstarter efter matchning: {len(target)} | "
+        f"målomgångar: {target.race_id.nunique()}"
+    )
     if target.empty:
         raise SystemExit("Inga V64-starter med verifierad marknadsdata matchar datumet/modellunderlaget.")
     output = []
