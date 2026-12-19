@@ -154,6 +154,7 @@ def main():
             for fold_start, fold_end in FOLDS:
                 job += 1
                 print(f"      Pass {job}/{total_jobs}: {variant} | {target} | {fold_start}", flush=True)
+                start, end = pd.Timestamp(fold_start), pd.Timestamp(fold_end)
                 train = df[df.race_date < start]
                 test = df[(df.race_date >= start) & (df.race_date < end)].copy()
                 if train.empty or test.empty or train[target].nunique() < 2:
