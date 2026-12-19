@@ -7,7 +7,6 @@ the locally stored race cards. V75 costs SEK 0.60 per row.
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import math
 import sqlite3
@@ -172,28 +171,36 @@ def main():
         race = race.sort_values(["score", "model_rank", "start_number"], ascending=[False, True, True])
         if race.empty:
             raise SystemExit(f"Lopp {race_no} saknar startande hästar efter strykningar.")
+        # Convert within-race scores to a normalized ranking weight. This is
+        # only an allocation heuristic, not a calibrated win probability.
+        positive = race["score"].clip(lower=0).astype(float)
+        total = float(positive.sum())
+        race["allocation_weight"] = positive / total if total > 0 else 1.0 / len(race)
         race["selection_order"] = np.arange(1, len(race) + 1)
         leg_frames.append((race_no, race))
 
-    # Start with one horse in every leg. Spend remaining row capacity by
-    # expanding the leg whose next horse gives the strongest marginal score.
+    # Allocate rows by marginal increase in approximate ticket coverage.
+    # This avoids the previous failure mode where the raw score scale caused
+    # almost the whole budget to be spent in only one or two legs.
     max_rows = int(math.floor((args.budget + 1e-9) / ROW_PRICE))
     if max_rows < 1:
-        raise SystemExit("Budgeten räcker inte till en rad.")
+        raise SystemExit("Budgeten måste räcka till minst en rad.")
     selected_counts = [1] * 7
-    while math.prod(selected_counts) < max_rows:
+    while True:
+        current_rows = math.prod(selected_counts)
         best_leg = None
         best_gain = -1.0
         for i, (_, race) in enumerate(leg_frames):
             next_idx = selected_counts[i]
             if next_idx >= len(race):
                 continue
-            next_score = float(race.iloc[next_idx]["score"])
-            # Cost of adding one pick is the product of all other leg counts.
-            added_rows = math.prod(selected_counts) // selected_counts[i]
-            if math.prod(selected_counts) + added_rows > max_rows:
+            added_rows = current_rows // selected_counts[i]
+            if current_rows + added_rows > max_rows:
                 continue
-            gain = next_score / max(1, added_rows)
+            selected_mass = float(race.iloc[:selected_counts[i]]["allocation_weight"].sum())
+            next_mass = float(race.iloc[next_idx]["allocation_weight"])
+            # Relative gain in this leg's covered ranking mass per extra row.
+            gain = math.log1p(next_mass / max(selected_mass, 1e-12)) / added_rows
             if gain > best_gain:
                 best_gain, best_leg = gain, i
         if best_leg is None:
