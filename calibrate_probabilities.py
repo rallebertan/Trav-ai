@@ -144,9 +144,16 @@ def main():
         raise SystemExit("Hittade inga numeriska historikfeatures.")
     all_oof = []
     evaluation = []
-    total_jobs = len(VARIANTS) * 2 * len(FOLDS)\n    job = 0\n    print(f"[4/4] Startar modellträning: {total_jobs} träningspass...", flush=True)\n    for variant, extra in VARIANTS.items():\n        features = base + [c for c in extra if c not in base]\n        for target in ["target_win", "target_top3"]:
+    total_jobs = len(VARIANTS) * 2 * len(FOLDS)
+    job = 0
+    print(f"[4/4] Startar modellträning: {total_jobs} träningspass...", flush=True)
+    for variant, extra in VARIANTS.items():
+        features = base + [c for c in extra if c not in base]
+        for target in ["target_win", "target_top3"]:
             variant_oof = []
-            for fold_start, fold_end in FOLDS:\n                job += 1\n                print(f"      Pass {job}/{total_jobs}: {variant} | {target} | {fold_start}", flush=True)\n                start, end = pd.Timestamp(fold_start), pd.Timestamp(fold_end)
+            for fold_start, fold_end in FOLDS:
+                job += 1
+                print(f"      Pass {job}/{total_jobs}: {variant} | {target} | {fold_start}", flush=True)
                 train = df[df.race_date < start]
                 test = df[(df.race_date >= start) & (df.race_date < end)].copy()
                 if train.empty or test.empty or train[target].nunique() < 2:
