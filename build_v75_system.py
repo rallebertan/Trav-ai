@@ -56,6 +56,19 @@ def load_market_shares(db_path: Path) -> pd.DataFrame:
     return pd.DataFrame(result).drop_duplicates(["race_id", "start_number"], keep="last")
 
 
+def v75_race_ids(db_path: Path, target_date: str) -> set[str]:
+    if not db_path.exists():
+        return set()
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT r.race_id
+               FROM meetings m JOIN races r ON r.game_id=m.game_id
+               WHERE upper(m.game_type)='V75' AND m.race_date=?""",
+            (target_date,),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
 def latest_consensus(target_date: str, track: str) -> Path:
     paths = sorted(
         MODEL_DIR.glob(f"prospective_consensus_predictions_{target_date.replace('-', '')}_*.csv"),
@@ -88,6 +101,13 @@ def main():
     df = df[df["track"].astype(str).str.casefold().eq(args.track.casefold())].copy()
     df["race_date"] = pd.to_datetime(df["race_date"], errors="coerce")
     df = df[df["race_date"].dt.strftime("%Y-%m-%d").eq(args.date)]
+    v75_ids = v75_race_ids(Path(args.db), args.date)
+    if not v75_ids:
+        raise SystemExit(
+            "Hittar ingen importerad V75-omgång för datumet. "
+            "Kör import_history.py för V75 efter att prognosen har låsts."
+        )
+    df = df[df["race_id"].astype(str).isin(v75_ids)].copy()
     df["model_rank"] = pd.to_numeric(df["model_rank"], errors="coerce")
     df["model_probability_top3"] = pd.to_numeric(df["model_probability_top3"], errors="coerce")
     df["start_number"] = df["start_number"].astype(str)
@@ -112,7 +132,7 @@ def main():
     market = load_market_shares(Path(args.db))
     if not market.empty:
         df = df.merge(
-            market[["race_id", "start_number", "market_share_pct"]],
+            market[["race_id", "start_number", "market_share_pct", "market_scratched"]],
             on=["race_id", "start_number"], how="left",
         )
     else:
