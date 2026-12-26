@@ -152,7 +152,7 @@ def save_race(conn, race_id, game_id, payload, race_number=None):
         horse_obj = horse.get("horse") if isinstance(horse.get("horse"), dict) else {}
         result = horse.get("result") if isinstance(horse.get("result"), dict) else {}
 
-        number = first(horse, ["number", "startNumber", "programNumber"])
+        number = first(horse, ["number", "startNumber", "programNumber"]) or first(result, ["startNumber"])
         name = first(horse, ["name", "horseName", "fullName"])
         if name is None:
             name = first(horse_obj, ["name"])
@@ -178,7 +178,7 @@ def save_race(conn, race_id, game_id, payload, race_number=None):
         if odds is None:
             odds = first(horse, ["odds", "winOdds"])
 
-        post = first(horse, ["postPosition", "trackNumber", "gate"])
+        post = first(horse, ["postPosition", "trackNumber", "gate"]) or first(result, ["startNumber"])
         shoes = horse.get("shoes") if "shoes" in horse else first(horse, ["shoeInfo", "shoeing"])
         sulky = horse.get("sulky") if "sulky" in horse else first(horse, ["sulkyInfo", "cart"])
 
@@ -189,6 +189,7 @@ def save_race(conn, race_id, game_id, payload, race_number=None):
         # the same information through race.result.scratchings.
         scratched = (
             horse.get("scratched") is True
+            or result.get("scratched") is True
             or horse.get("out") is True
             or (number is not None and str(number) in scratched_numbers)
         )
