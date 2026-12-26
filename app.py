@@ -1,5 +1,8 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
+import subprocess
+import sys
 import pandas as pd
 import streamlit as st
 
@@ -27,6 +30,32 @@ div[data-testid="stMetric"] {background:var(--secondary-background-color); borde
 
 st.title("🏇 TRAV-AI")
 st.markdown('<div class="hero"><div style="font-size:1.15rem;font-weight:700">Dagens trav</div><div class="muted">En samlad prognos. Analysmotor och modellutvärdering arbetar separat i bakgrunden.</div></div>', unsafe_allow_html=True)
+
+# Run the complete live workflow from the main app: fetch upcoming ATG
+# cards, rebuild leak-safe historical features, train and freeze predictions.
+swedish_today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+analysis_date = st.date_input("Tävlingsdatum för liveanalys", value=swedish_today)
+if st.button("🏇 Hämta och analysera dagens trav", type="primary", use_container_width=True):
+    command = [
+        sys.executable, "lock_live_predictions.py",
+        "--date", analysis_date.isoformat(),
+    ]
+    with st.spinner("Hämtar ATG:s startlistor och bygger dagens AI-prognoser. Detta kan ta några minuter..."):
+        try:
+            completed = subprocess.run(
+                command, capture_output=True, text=True, check=False
+            )
+            if completed.stdout:
+                st.code(completed.stdout[-12000:], language="text")
+            if completed.returncode == 0:
+                st.success("Analysen är klar. Prognoserna har sparats.")
+                st.rerun()
+            else:
+                st.error("Analysen kunde inte slutföras. Se felmeddelandet nedan.")
+                if completed.stderr:
+                    st.code(completed.stderr[-12000:], language="text")
+        except Exception as exc:
+            st.error(f"Kunde inte starta analysen: {type(exc).__name__}: {exc}")
 
 model_files = sorted(
     Path("models").glob("prospective_predictions_*.csv"),
