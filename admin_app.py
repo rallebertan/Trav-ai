@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
@@ -84,7 +85,70 @@ conn = connect(); client = AtgClient()
 with st.sidebar:
     st.header("Datainsamling")
     game_type = st.selectbox("Spelform", ["V75", "V85"])
-    selected_date = st.date_input("Tävlingsdatum", value=date.today())
+    stockholm_today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    selected_date = st.date_input("Tävlingsdatum", value=stockholm_today)
+
+    # Live import: calendar/day contains all meetings, including ordinary
+    # races that are not part of V75/V85. Import every Swedish trotting race.
+    if st.button("Hämta dagens alla svenska lopp", type="primary", use_container_width=True):
+        imported = 0
+        skipped = 0
+        try:
+            day_key = selected_date.isoformat()
+            live_calendar = client.get_json(f"calendar/day/{day_key}")
+            save_snapshot(conn, f"calendar/day/{day_key}", day_key, live_calendar)
+            tracks = live_calendar.get("tracks", []) if isinstance(live_calendar, dict) else []
+            seen_races = set()
+            for track_info in tracks if isinstance(tracks, list) else []:
+                if not isinstance(track_info, dict):
+                    continue
+                if str(track_info.get("countryCode") or "").upper() != "SE":
+                    continue
+                if str(track_info.get("sport") or "").lower() != "trot":
+                    continue
+                for race_info in track_info.get("races", []) or []:
+                    if not isinstance(race_info, dict):
+                        continue
+                    race_id = race_info.get("id") or race_info.get("raceId")
+                    if not race_id:
+                        continue
+                    race_id = str(race_id)
+                    if race_id in seen_races:
+                        continue
+                    seen_races.add(race_id)
+                    race_payload = client.get_json(f"races/{race_id}")
+                    save_snapshot(conn, f"races/{race_id}", race_id, race_payload)
+                    save_race(conn, race_id, None, race_payload,
+                              race_info.get("number") or race_info.get("raceNumber"))
+                    imported += 1
+
+            # Also save today's pool games and their relationship to races.
+            for game_info in find_games(live_calendar, game_type):
+                game_id = game_info.get("id")
+                if not game_id:
+                    continue
+                game_payload = client.get_json(f"games/{game_id}")
+                save_snapshot(conn, f"games/{game_id}", game_id, game_payload)
+                save_meeting(conn, game_id, game_type, day_key, game_payload)
+                game_race_ids = find_race_ids(game_payload)
+                for race_id in game_race_ids:
+                    if race_id in seen_races:
+                        continue
+                    race_payload = client.get_json(f"races/{race_id}")
+                    save_snapshot(conn, f"races/{race_id}", race_id, race_payload)
+                    save_race(conn, race_id, game_id, race_payload)
+                    imported += 1
+                    seen_races.add(race_id)
+            conn.commit()
+            st.session_state.calendar = live_calendar
+            st.session_state.calendar_error = None
+            st.success(f"Klart: {imported} lopp hämtades och sparades för {day_key}.")
+            if imported == 0:
+                st.warning("ATG-kalendern innehöll inga svenska travlopp för valt datum.")
+        except Exception as exc:
+            conn.rollback()
+            st.error(f"Dagens import misslyckades: {type(exc).__name__}: {exc}")
+
     if st.button("Hämta tävlingskalender", type="primary", use_container_width=True):
         try:
             cal = client.get_json(f"calendar/day/{selected_date.isoformat()}")
